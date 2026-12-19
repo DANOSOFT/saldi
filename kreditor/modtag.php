@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- kreditor/modtag.php --- ver 5.1.1 --- 2026.11.16 ---
+// --- kreditor/modtag.php --- ver 5.1.1 --- 2026.12.02 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -61,6 +61,10 @@
 // 20261113 CDX/NTR Align the file header with the release version and history conventions.
 // 20261116 CL/MMR SST-1010 The stock log takes the unescaped name online.php now provides, so no second lookup can fail.
 //                 Where that name is missing and the online row cannot be read either, no stock log line is written and the reason is logged.
+// 20261118 CL/MMR SST-1033 A receipt of a stock item in a batch-controlled group stays on its own lot.
+//                 It no longer covers negative rest on other lots (holes, other purchase orders), which left the lot short and stopped the next delivery.
+// 20261202 CL/MMR SST-1033 (review) A batch-controlled receipt ties the oldest open deficit rows that fit in what it received to the purchase line.
+//                 No units move; posting the purchase invoice then prices them and the earlier sales through them, which otherwise kept the estimated cost.
 /**
  * Injected by ../includes/online.php, included below (unescaped user name of this session; set since #1033,
  * absent on older code, where the stock log reads the name from the online row instead):
@@ -214,6 +218,8 @@ if ($fejl==0) {
 			}
 		}
 	}
+	$lotOwnReceipt = array();
+	$lotsBefore = array();
 	# SST-876: collected per item and reported after the commit - a shop that refuses the
 	# update must not undo a receipt that is otherwise correct.
 	for ($x=1; $x<=$linjeantal; $x++) {
@@ -232,6 +238,7 @@ if ($fejl==0) {
 			$q = db_select($qtxt,__FILE__ . " linje " . __LINE__);
 			$r = db_fetch_array($q);
 			$box1=trim($r['box1']); $box2=trim($r['box2']); $box3=trim($r['box3']); $box4=trim($r['box4']); $box8=trim($r['box8']); $box9=trim($r['box9']);
+			$lotOwnReceipt[$x] = ($box8 == 'on' && $box9 == 'on');
 			if ($box8!='on') { # Dvs varen er IKKE lagerfoert.
 				if (!$box3) {
 					print "<BODY onLoad=\"javascript:alert('Varenr $varenr[$x] (Pos nr: $posnr[$x]) er ikke tilnykttet nogen varegruppe, modtagelse afbrudt')\">";
@@ -274,7 +281,13 @@ if ($fejl==0) {
 				db_modify($qtxt,__FILE__ . " linje " . __LINE__);	
 				if ($box9=='on') {
 					if ($leveres[$x]<0) returnering($id,$linje_id[$x],$leveres[$x],$vare_id[$x], $variant_id[$x],$pris[$x],$serienr[$x],$lager[$x],$kred_linje_id[$x],$levdate);#Varereturnering
-					else 	reservation($linje_id[$x],$leveres[$x],$vare_id[$x],$serienr[$x],$lager[$x]);
+					else {
+						# SST-1033: the line's lots before this receipt; only a lot written now is offered the deficit rows below.
+						$lotsBefore[$x]=array();
+						$qLot=db_select("select id from batch_kob where linje_id='".(int)$linje_id[$x]."' and antal!='0'",__FILE__ . " linje " . __LINE__);
+						while ($rLot=db_fetch_array($qLot)) $lotsBefore[$x][]=(int)$rLot['id'];
+						reservation($linje_id[$x],$leveres[$x],$vare_id[$x],$serienr[$x],$lager[$x]);
+					}
 				} else {
 					$qtxt = "update ordrelinjer set bogf_konto='$box3' where id='$linje_id[$x]'";
 					db_modify($qtxt,__FILE__ . " linje " . __LINE__);
@@ -416,9 +429,12 @@ echo "$shopurl<br>";
 				}
 			}
 		} 
-		elseif ($leveres[$x]>0) { #Modtagelse af vare
-		# finder tidligere modtagelser af samme vare på samme linje i samme ordre.
-		$q=db_select("select * from batch_kob where ordre_id='$id' and vare_id='$vare_id[$x]' and linje_id='$linje_id[$x]'",__FILE__ . " linje " . __LINE__);
+		# SST-1033: with batch control (box9) the receipt is its own lot with its own batch number and
+		# expiry date, and reservation() has already given it the units sold before it arrived. Covering an
+		# older lot's negative rest here took units from it that the next delivery then could not find.
+		elseif ($leveres[$x]>0 && empty($lotOwnReceipt[$x])) { #Modtagelse af vare
+			# finder tidligere modtagelser af samme vare på samme linje i samme ordre.
+			$q=db_select("select * from batch_kob where ordre_id='$id' and vare_id='$vare_id[$x]' and linje_id='$linje_id[$x]'",__FILE__ . " linje " . __LINE__);
 			while ($r=db_fetch_array($q)) { 
 				$rest=$r['rest'];	
 				if ($rest) { #Finder andre linjer i samme ordre med samme vare hvor varen er solgt inden varenodtagelse. 
@@ -445,22 +461,23 @@ echo "$shopurl<br>";
 					$q2=db_select($qtxt,__FILE__ . " linje " . __LINE__);
 					while ($r2=db_fetch_array($q2)) {
 						if ($rest) {
-						if ($r2['rest']+$rest>=0){
-							$ny_rest=0;
-							$ny_antal=abs($r2['rest']);
-							$rest=$r2['rest']+$rest;
-						($r2['kobsdate'])?$kobsdate=$r2['kobsdate']:$kobsdate=$levdate; #20150118
-						db_modify("update batch_kob set kobsdate='$kobsdate',antal='$ny_antal',ordre_id='$id',linje_id='$linje_id[$x]',rest='$ny_rest' where id = $r2[id]",__FILE__ . " linje " . __LINE__);
-						($r['kobsdate'])?$kobsdate=$r['kobsdate']:$kobsdate=$levdate; #20150118
-						db_modify("update batch_kob set kobsdate='$kobsdate',antal=antal-$ny_antal,rest='$rest' where id = '$r[id]'",__FILE__ . " linje " . __LINE__);
-						}	
+							if ($r2['rest']+$rest>=0){
+								$ny_rest=0;
+								$ny_antal=abs($r2['rest']);
+								$rest=$r2['rest']+$rest;
+								($r2['kobsdate'])?$kobsdate=$r2['kobsdate']:$kobsdate=$levdate; #20150118
+								db_modify("update batch_kob set kobsdate='$kobsdate',antal='$ny_antal',ordre_id='$id',linje_id='$linje_id[$x]',rest='$ny_rest' where id = $r2[id]",__FILE__ . " linje " . __LINE__);
+								($r['kobsdate'])?$kobsdate=$r['kobsdate']:$kobsdate=$levdate; #20150118
+								db_modify("update batch_kob set kobsdate='$kobsdate',antal=antal-$ny_antal,rest='$rest' where id = '$r[id]'",__FILE__ . " linje " . __LINE__);
+							}
 /*
-						else {
-							$ny_rest=$rest+$r2['rest'];
-							$rest=0;
+							else {
+								$ny_rest=$rest+$r2['rest'];
+								$rest=0;
+							}
+*/
 						}
-*/						
-					}}
+					}
 				}
 				if ($rest) {
 					$q2=db_select("select * from batch_kob where ordre_id!='0' and ordre_id!='$id' and vare_id='$vare_id[$x]' and rest<'0' and linje_id!='$linje_id[$x]'",__FILE__ . " linje " . __LINE__);
@@ -477,6 +494,42 @@ echo "$shopurl<br>";
 							db_modify("update batch_kob set kobsdate='$kobsdate',rest='$ny_rest' where id = $r2[id]",__FILE__ . " linje " . __LINE__);
 							($r['kobsdate'])?$kobsdate=$r['kobsdate']:$kobsdate=$levdate; #20150118
 							db_modify("update batch_kob set kobsdate='$kobsdate',rest='$rest' where id = $r[id]",__FILE__ . " linje " . __LINE__);
+						}
+					}
+				}
+			}
+		}
+		# SST-1033: the batch-controlled receipt keeps its units, but the deficit rows (holes: a sale with no lot
+		# to take from, at an estimated cost) that fit in what this receipt received are tied to the purchase
+		# line. kreditor/bogfor.php then gives them, and the sales through them, the invoice price. Their rest
+		# stays negative, so no units move. The rule: only the lot written by this receipt is offered, oldest
+		# hole first in the same warehouse, a hole must fit whole in what is left of it, and nothing is tied
+		# while another line of the order has negative rest. Lots from earlier receipts are not offered again.
+		elseif ($leveres[$x]>0) {
+			$lineId=(int)$linje_id[$x];
+			$itemId=(int)$vare_id[$x];
+			$stockId=(int)$lager[$x];
+			$qtxt="select id from batch_kob where ordre_id='$id' and vare_id='$itemId' and rest<'0' and antal!='0' and linje_id!='$lineId'";
+			if (!db_fetch_array(db_select($qtxt,__FILE__ . " linje " . __LINE__))) {
+				$qtxt="select id,rest from batch_kob where ordre_id='$id' and vare_id='$itemId' and linje_id='$lineId' and antal!='0' order by id";
+				$q=db_select($qtxt,__FILE__ . " linje " . __LINE__);
+				while ($r=db_fetch_array($q)) {
+					if (in_array((int)$r['id'],$lotsBefore[$x] ?? array(),true)) {
+						continue;
+					}
+					$rest=(float)$r['rest'];
+					if ($rest<=0) {
+						continue;
+					}
+					$qtxt="select id,rest,kobsdate from batch_kob where antal='0' and ordre_id='0' and vare_id='$itemId' and rest<'0' and linje_id!='$lineId'";
+					$qtxt.=" and lager = '$stockId' order by id";
+					$q2=db_select($qtxt,__FILE__ . " linje " . __LINE__);
+					while ($rest>0 && ($r2=db_fetch_array($q2))) {
+						if (round($r2['rest']+$rest,3)>=0) {
+							$rest+=$r2['rest'];
+							$kobsdate=db_escape_string($r2['kobsdate'] ? $r2['kobsdate'] : $levdate);
+							$holeId=(int)$r2['id'];
+							db_modify("update batch_kob set kobsdate='$kobsdate',ordre_id='$id',linje_id='$lineId' where id = '$holeId'",__FILE__ . " linje " . __LINE__);
 						}
 					}
 				}

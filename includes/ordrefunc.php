@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-//--- includes/ordrefunc.php ---ver 5.1.1 ----2026-12-15 ---
+//--- includes/ordrefunc.php ---ver 5.1.1 ----2026-12-19 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -218,13 +218,18 @@
 // 20261201 CL/MMR SST-1008 batchSalgCostAccountsError(): a malformed stock or purchase account (e.g. «1100.5») stops the invoice like a missing one (Codex).
 //                 The cast used to post the cost on account 1100; the base stopped on the database error.
 // 20261201 CL/MMR SST-1008 batchSalgAccountNumber() accepts «+1100» and «00000001100» like the database does, and «abc» is called invalid, not missing (Codex).
+// 20261202 CL/MMR SST-1033 batch_salg(): the purchase lot found for a sale made before the goods arrived is never a deficit row with antal 0.
+//                 The values in that block are cast before they go into SQL.
+//                 Its placeholder lot takes the purchase line's variant; the unset $variant_id made the insert fail on PostgreSQL.
 // 20261204 CL/MMR SST-1093 opret_ordrelinje(): a pure text line (no item id, no item number) is written again.
 //                 A leftover debug line (fwrite() to an undefined $log with the undefined constant __linr__) stopped it before the INSERT.
 //                 Braces on the item-id branch of the same if/elseif chain.
 //                 The text line casts the order id and position to integers, and a failed INSERT answers with the error text instead of '0' (with $webservice set).
 //                 The branch is chosen on the cast values, so a position that is 0 as a number (such as '0.0') gets the missing-input answer and no row.
 // 20261208 CL/MMR SST-1008 bogfor() and batch_salg(): braces on the one-line bodies in the edited blocks, and the voucher include is anchored with __DIR__ (Codex).
+// 20261208 CL/MMR SST-1033 Merge origin/master; both file histories kept in date order.
 // 20261210 CDX/NTR Merge master while retaining the invoice posting adapters and reverse-charge handling.
+// 20261210 CL/MMR SST-1033 Merge origin/master; batch_salg() keeps SST-1008's sale-line project and this branch's casts and variant.
 // 20261110 CL/MJ SST-960 A delivery or return of an item with batch control is counted once in lagerstatus, by linjeopdat().
 //                lagerstatus() and its calls in batch_salg_lev() and krediter() are removed.
 // 20261110 CL/MJ SST-924 krediter(): a return on an item with batch control goes back on a batch of the same item.
@@ -236,6 +241,7 @@
 //                linjeopdat() does the same when a line's own delivery of an item without batch control is taken back.
 // 20261215 CL/SS SST-821 sidehoved() menu T: Tilbage follows the returside (e.g. Kassespor, popup luk.php) instead of always the order list; order-list and order targets keep the order list.
 //                The returside goes through nav_sanitize_returside() first: finans/ordre.php passes it straight from the request (review).
+// 20261219 CL/MMR SST-1033 Merge origin/master; history lines only (SST-1093, SST-960, SST-924, SST-883, SST-821 from master).
 
 include_once(__DIR__ . '/stdFunc/fefo.php'); # fefo_order_clause() - used by batch()
 include_once(__DIR__ . '/stdFunc/warehouse.php'); # warehouseIsDefined() - used when posting stock
@@ -2327,30 +2333,41 @@ function batch_salg($id)
 		if ($box9 == 'on') { # box 9 betyder at der anvendes batch styring
 			if ($antal[$x] > 0) {
 				if (!$batch_kob_id[$x]) { # saa er varen ikke paa lager, dvs at indkobsordren skal findes i tabellen reservation
-					$query = db_select("select linje_id, lager from reservation where batch_salg_id = '$batch_id[$x]'", __FILE__ . " linje " . __LINE__);
+					$saleBatchId = (int)$batch_id[$x];
+					$query = db_select("select linje_id, lager from reservation where batch_salg_id = '$saleBatchId'", __FILE__ . " linje " . __LINE__);
 					$row = db_fetch_array($query);
 					$res_antal = $res_antal + $row['antal'];
 					$res_linje_id = $row['linje_id'];
 					$lager = $row['lager'];
-					$r1 = db_fetch_array(db_select("select ordre_id, pris, rabat from ordrelinjer where id = '" . (int) $res_linje_id . "'", __FILE__ . " linje " . __LINE__));
+					$resLineId = (int)$res_linje_id;
+					$r1 = db_fetch_array(db_select("select ordre_id, pris, rabat, variant_id from ordrelinjer where id = '$resLineId'", __FILE__ . " linje " . __LINE__));
 					$kob_ordre_id = $r1['ordre_id'];
+					$purchaseId = (int)$kob_ordre_id;
 					// The cost lines keep the sale line's project: bogfor_nu() posts posnr -1 lines only for the order's own projects.
-					$r2 = db_fetch_array(db_select("select valutakurs from ordrer where id = '$kob_ordre_id'", __FILE__ . " linje " . __LINE__));
+					$r2 = db_fetch_array(db_select("select valutakurs from ordrer where id = '$purchaseId'", __FILE__ . " linje " . __LINE__));
 					$kostpris = ($r1['pris'] - ($r1['pris'] * $r1['rabat'] / 100)) * $r2['valutakurs'] / 100;
 					if ($valutakurs && $valutakurs != 100) {
 						$kostpris *= 100 / $valutakurs;
 					}
-					db_modify("update ordrelinjer set kostpris = '$kostpris' where id='$ordre_linje_id'", __FILE__ . " linje " . __LINE__);
+					$kostpris = (float)$kostpris;
+					db_modify("update ordrelinjer set kostpris = '$kostpris' where id='" . (int)$ordre_linje_id . "'", __FILE__ . " linje " . __LINE__);
 					# Hvis levering er sket i flere omgange vil der vaere flere batch_salg linjer paa samme kobs linje, derfor nedenstaende.
-					if ($row = db_fetch_array(db_select("select id from batch_kob where linje_id='$res_linje_id' and vare_id='$vare_id[$x]' and ordre_id='$kob_ordre_id'", __FILE__ . " linje " . __LINE__))) {
+					// 20261202 CL/MMR SST-1033 Not a deficit row tied to the purchase line for its price (antal 0, see kreditor/modtag.php):
+					//             it is no lot, and the next receipt would overwrite it through the reservation.
+					$resItemId = (int)$vare_id[$x];
+					$resStockId = (int)$lager;
+					// The placeholder belongs to the purchase line, so it takes that line's variant ($variant_id is not set in
+					// this function, and '' failed on the integer column).
+					$resVariantId = (int)$r1['variant_id'];
+					if ($row = db_fetch_array(db_select("select id from batch_kob where linje_id='$resLineId' and vare_id='$resItemId' and ordre_id='$purchaseId' and (antal is null or antal != 0)", __FILE__ . " linje " . __LINE__))) {
 						$batch_kob_id[$x] = $row['id'];
 					} else {
-						db_modify("insert into batch_kob (linje_id, vare_id, ordre_id, pris, lager,variant_id) values ('$res_linje_id','$vare_id[$x]','$kob_ordre_id','$kostpris','$lager','$variant_id')", __FILE__ . " linje " . __LINE__); #Antal indsaettes ikke - dette styres i "reservation"
-						$row = db_fetch_array(db_select("select id from batch_kob where linje_id='$res_linje_id' and vare_id='$vare_id[$x]' and ordre_id='$kob_ordre_id'", __FILE__ . " linje " . __LINE__));
+						db_modify("insert into batch_kob (linje_id, vare_id, ordre_id, pris, lager,variant_id) values ('$resLineId','$resItemId','$purchaseId','$kostpris','$resStockId','$resVariantId')", __FILE__ . " linje " . __LINE__); #Antal indsaettes ikke - dette styres i "reservation"
+						$row = db_fetch_array(db_select("select id from batch_kob where linje_id='$resLineId' and vare_id='$resItemId' and ordre_id='$purchaseId' and (antal is null or antal != 0)", __FILE__ . " linje " . __LINE__));
 						$batch_kob_id[$x] = $row['id'];
 					}
-					db_modify("update reservation set batch_kob_id='$batch_kob_id[$x]' where linje_id = '$res_linje_id'", __FILE__ . " linje " . __LINE__);
-					db_modify("update batch_salg set batch_kob_id='$batch_kob_id[$x]' where id='$batch_id[$x]'", __FILE__ . " linje " . __LINE__);
+					db_modify("update reservation set batch_kob_id='" . (int)$batch_kob_id[$x] . "' where linje_id = '$resLineId'", __FILE__ . " linje " . __LINE__);
+					db_modify("update batch_salg set batch_kob_id='" . (int)$batch_kob_id[$x] . "' where id='$saleBatchId'", __FILE__ . " linje " . __LINE__);
 				}
 				# Nedenstående er muligvis overflødig - skal testes.
 				# 20120730 Remmet folgende 3 linjer da de giver forkert lagertræk v. salg før køb.
