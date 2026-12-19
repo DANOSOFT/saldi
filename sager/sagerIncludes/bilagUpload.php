@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- sager/sagerIncludes/bilagUpload.php --- ver 5.1.1 --- 2026-12-11 ---
+// --- sager/sagerIncludes/bilagUpload.php --- ver 5.1.1 --- 2026-12-18 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -27,6 +27,7 @@
 //                 The pages read the new row's id from db_insert_id(), which this file loads.
 //                 sagerBilagUploader() gives the uploader's name unescaped, so the pages escape it once in the insert.
 //                 sagerBilagIndsaet() returns the id of the page's own insert, or 0 when the insert failed (db_with_exceptions()).
+// 20261218 CL/MMR SST-1076 Review: the refusal message escapes the names with ENT_SUBSTITUTE, so a name with an invalid byte is shown, not dropped.
 
 include_once(__DIR__ . '/../../includes/database/compatibility.php');
 
@@ -84,7 +85,7 @@ if (!function_exists('sagerBilagFiltype')) {
 	 * @return string HTML-safe text.
 	 */
 	function sagerBilagAfvistBesked(array $afviste, $charset, $sprogId) {
-		$navne = htmlspecialchars(implode(', ', $afviste), ENT_QUOTES, $charset);
+		$navne = htmlspecialchars(implode(', ', $afviste), ENT_QUOTES | ENT_SUBSTITUTE, $charset); // ENT_SUBSTITUTE replaces a byte that is invalid in the charset, so no name is dropped
 		return sprintf(findtekst('9503|Filtypen er ikke tilladt: %s. Tilladte filtyper: %s.', $sprogId), $navne, implode(', ', sagerBilagTilladteFiltyper()));
 	}
 
