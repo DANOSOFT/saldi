@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- bordplaner/bordplan.php --- lap 5.0.0 --- 2026.04.01-------
+// --- bordplaner/bordplan.php --- ver 5.1.1 --- 2026.12.17-------
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -20,7 +20,7 @@
 // but WITHOUT ANY KIND OF CLAIM OR WARRANTY. See
 // GNU General Public License for more details.
 //
-// Copyright (c) 2012-2026 saldi.dk aps
+// Copyright (c) 2012-2026 Danosoft ApS
 // ----------------------------------------------------------------------
 // 2014.11.11 Bordplan bruges nu også selvom der ikke er individuel bordplan
 // 2015.01.10 Bord sætttes kun som optaget hvis der er et bordnr.
@@ -29,6 +29,7 @@
 // 2019.07.10 Rettet $flyt til $bord[$flyt] så bordnavn og ikke bord ID vises i overskrift ved del / ftyt
 // 20260326 PHR fiscal_year
 // 20260401 PHR $title = 'Bordplan' (used in online.php)
+// 20261217 CL/SZ MB-202 ?bordplan= loads only a bordplan_*.php file in this folder, not a path from the address.
 
 @session_start();
 $s_id=session_id();
@@ -86,7 +87,9 @@ $h="17px";
 $bg1="ff0000";
 $bg2="00ff00";
 $bg3="0000ff";
-if (isset($_GET['bordplan']) && file_exists($_GET['bordplan'])) include($_GET['bordplan']);
+// A sub-plan ("underborde") is named in ?bordplan=; only a bordplan_*.php file in this folder may be loaded.
+$bordplanFil = (isset($_GET['bordplan']) && is_string($_GET['bordplan'])) ? $_GET['bordplan'] : '';
+if (preg_match('/^bordplan_[A-Za-z0-9_-]+\.php$/D', $bordplanFil) && is_file(__DIR__ . '/' . $bordplanFil)) include(__DIR__ . '/' . $bordplanFil);
 elseif (file_exists("bordplan_$db_id.php")) include("bordplan_$db_id.php");
 else {
 	$stil="STYLE=\"
