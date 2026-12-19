@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- includes/salesInvoicePosting.php --- ver 5.1.1 --- 2026-12-10 ---
+// --- includes/salesInvoicePosting.php --- ver 5.1.1 --- 2026-12-18 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -26,6 +26,9 @@
 // 20261113 CDX/NTR Extract debtor invoice ledger posting from ordrefunc.php (SD-599).
 // 20261201 CDX/NTR Preserve MB-49 refusal checks for POS card payments that write no ledger rows.
 // 20261210 CDX/NTR Carry master's reverse-charge VAT rules and mixed Konto tender posting into the sales engine.
+// 20261217 CL/MMR SST-1091 hmlog.log and bfweb.log are opened in temp/<db>/ found from this file's folder, so posting also works from the REST API.
+//                 A log that cannot be opened no longer stops the posting.
+// 20261218 CL/MMR SST-1091 Append to writable logs in read-only folders; the folder's permission only matters for a new log.
 
 require_once __DIR__ . '/invoicePosting.php';
 require_once __DIR__ . '/orderFuncIncludes/posPaymentType.php';
@@ -331,9 +334,19 @@ function post_sales_invoice($id, $kilde) {
 		return ($tekst);
 	}
 	$postedRows = 0;
-	$hmlog = fopen("../temp/$db/hmlog.log", "a");
-	if (is_numeric($id))
+	# 20261217 SST-1091 temp/<db>/ is found from this file's folder, not from the caller's working directory
+	# (the REST API runs posting from restapi/endpoints/v1/...). A log that cannot be opened goes to memory, so it never stops the posting.
+	$postingLogDir = dirname(__DIR__) . "/temp/$db";
+	$openPostingLog = static function ($logFile) {
+		// An existing log only needs to be writable itself; a new one needs a writable folder.
+		$canWrite = file_exists($logFile) ? is_writable($logFile) : (is_dir(dirname($logFile)) && is_writable(dirname($logFile)));
+		$stream = $canWrite ? fopen($logFile, 'a') : false;
+		return $stream ?: fopen('php://memory', 'a');
+	};
+	$hmlog = $openPostingLog("$postingLogDir/hmlog.log");
+	if (is_numeric($id)) {
 		$id *= 1;
+	}
 	fwrite($hmlog, __LINE__ . " $kontonr && $konto_id && $openpost && " . is_integer($id) . "\n");
 	# 20261117 A POS sale paid partly on Konto and partly with another tender: only the Konto part is the
 	# customer's receivable (open post and debtor account, or the DIV box10 account for Kreditkort terms).
@@ -390,15 +403,17 @@ function post_sales_invoice($id, $kilde) {
 	}
 	#	fwrite($log, __line__." if ($webservice)\n");
 	if ($webservice) { # 20181128
-		$log = fopen("../temp/$db/bfweb.log", "a");
+		$log = $openPostingLog("$postingLogDir/bfweb.log"); # 20261217 SST-1091
 		fwrite($log, "\n" . date("H:s:i") . "\n");
 		$qtxt = "select * from grupper where art = 'POS' and kodenr = '1' and fiscal_year = '$regnaar'";
 		fwrite($log, __LINE__ . " $qtxt\n");
 		$r = db_fetch_array(db_select($qtxt, __FILE__ . " linje " . __LINE__));
-		if ($r['box5'])
+		if ($r['box5']) {
 			$korttyper = explode(chr(9), $r['box5']);
-		if ($r['box6'])
+		}
+		if ($r['box6']) {
 			$kortkonti = explode(chr(9), $r['box6']);
+		}
 		$txt = "if (";
 		$txt .= count($korttyper);
 		$txt .= " && ";
