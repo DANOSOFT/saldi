@@ -314,6 +314,7 @@
 // 20261219 CL/MMR SST-1176 A variant picked in the item lookup (?vare_id=..&vsc=<variant barcode>) prefills the new line from the picked item, the variant's text and its own price, as opret_ordrelinje() saves it on Gem.
 //                 The prefill no longer reads from an empty lookup or queries the item group with an empty kodenr (SQL error on prices incl. VAT).
 //                 The VAT-free check reads box7 from its own result ($r, was the unset $r2).
+//                 The pick is read in the request block ($lookupPick), the prefill is orderLookupPrefill(), and the new line's description placeholder is HTML-escaped, so a double quote in a variant text no longer cuts it off (Codex r1).
 
 /**
  * Injected by ../includes/online.php, included below:
@@ -325,6 +326,7 @@
 $s_id = session_id();
 
 $antal = $beskrivelse = $enhed = $lagernr = $ordrlst = $pris = $reserveret = $varenr = array();
+$lookupPick = array('item_id' => 0, 'variant_barcode' => ''); // SST-1176 the item (and variant) picked in the item lookup, for ordreside()
 $afd_lager = $antal[0] = $art = NULL;
 $brugernavn = NULL;
 $default_procenttillag = $digital = NULL;
@@ -1398,6 +1400,7 @@ if ($id && $status < 3 && isset($_GET['vare_id'])) {
 				if (isset($_GET['vsc']) && $_GET['vsc']) {
 					$varenr[0] = $_GET['vsc'];
 				}
+				$lookupPick = array('item_id' => (int)$r['id'], 'variant_barcode' => (string)ifset($_GET, 'vsc', '')); // SST-1176
 				gendan_saet($id);
 			}
 		}
@@ -4025,8 +4028,11 @@ if ($status < 3 && isset($_GET['updateOrderCost']) && $_GET['updateOrderCost']) 
 
 ###########################################################################
 
-ordreside($id, $regnskab);
-function ordreside($id, $regnskab)
+ordreside($id, $regnskab, $lookupPick);
+/**
+ * @param array{item_id: int, variant_barcode: string} $lookupPick the item and variant picked in the item lookup (SST-1176)
+ */
+function ordreside($id, $regnskab, array $lookupPick = array())
 {
 	#  print "<!--Function ordreside start-->";
 	global $afd_lager, $art;
@@ -6871,44 +6877,11 @@ function ordreside($id, $regnskab)
 
 					#print "<input type=\"hidden\" name=\"indsat\" value=\"".$_GET['vare_id']."\">"; //For external file, this would be from?
 				} else {
-					// SST-1176 a variant picked in the lookup (vsc) has its barcode in variant_varer only, not in varer:
-					// the line is prefilled from the picked item, the variant's text and price, as opret_ordrelinje() saves it on Gem
-					$pickedId = (int)ifset($_GET, 'vare_id', 0);
-					$vsc = (string)ifset($_GET, 'vsc', '');
-					$variant = NULL;
-					if ($pickedId && $vsc !== '') {
-						$qVsc = db_escape_string(strtoupper($vsc));
-						$qtxt = "select variant_type, variant_salgspris from variant_varer where vare_id = '$pickedId' and upper(variant_stregkode) = '$qVsc'";
-						$variant = db_fetch_array(db_select($qtxt, __FILE__ . " linje " . __LINE__));
-					}
-					if ($variant) {
-						$r = db_fetch_array(db_select("select * from varer where id = '$pickedId'", __FILE__ . " linje " . __LINE__));
-					} else {
-						$qVarenr = db_escape_string($varenr[0]); // SST-1063 the picked item's number is raw
-						$r = db_fetch_array(db_select("select * from varer where varenr='$qVarenr' or varenr_alias='$qVarenr' or stregkode='$qVarenr'", __FILE__ . " linje " . __LINE__));
-					}
-					$beskrivelse[0] = ifset($r, 'beskrivelse', '');
-					$gruppe = (int)ifset($r, 'gruppe', 0);
-					$pris[0] = ifset($r, 'salgspris', '');
-					if ($variant && $r) {
-						$variantText = array();
-						foreach (explode(chr(9), (string)$variant['variant_type']) as $typeId) {
-							$qtxt = "select beskrivelse from variant_typer where id = '" . (int)$typeId . "'";
-							if ((int)$typeId && $rt = db_fetch_array(db_select($qtxt, __FILE__ . " linje " . __LINE__))) {
-								$variantText[] = $rt['beskrivelse'];
-							}
-						}
-						if ($art != 'DK' && $variantText) {
-							$beskrivelse[0] .= ' ' . implode(' ', $variantText);
-						}
-						$mAntal = trim(explode(';', (string)$r['m_antal'])[0]);
-						if (!is_numeric($mAntal)) {
-							$mAntal = 0;
-						}
-						if ((float)$variant['variant_salgspris'] > 0 && !$mAntal) {
-							$pris[0] = (float)$variant['variant_salgspris']; // not on an item with a quantity discount, as opret_ordrelinje()
-						}
-					}
+					// SST-1176 a variant picked in the lookup is prefilled from its item, its text and its own price (orderLookupPrefill())
+					$prefill = orderLookupPrefill((int)ifset($lookupPick, 'item_id', 0), (string)ifset($lookupPick, 'variant_barcode', ''), (string)$varenr[0], (string)$art);
+					$beskrivelse[0] = $prefill['beskrivelse'];
+					$gruppe = $prefill['gruppe'];
+					$pris[0] = $prefill['pris'];
 					print "<input type=\"hidden\" name=\"indsat\" value=\"" . $_GET['vare_id'] . "\">";
 				}
 				if ($incl_moms || isset($_GET['moms'])) {
@@ -6962,7 +6935,7 @@ function ordreside($id, $regnskab)
 					print "<input type=\"hidden\" name=\"lager[0]\" value=\"$lager[0]\">";
 					print "<input class = 'inputbox' type = 'text' style=\"text-align:right;width:35px\" name=\"lagr0\" placeholder=\"$lager[0]\"></td>\n";
 				}
-				print "<td valign = 'top'><textarea class=\"autosize inputbox ordreText comment\" id=\"comment\" rows=\"1\" cols=\"58\" name=\"beskrivelse0\" placeholder=\"" . $beskrivelse[0] . "\" onfocus=\"document.forms[0].fokus.value=this.name; var val=this.value; this.value=''; this.value= val;\"></textarea></td>\n"; #2013.11.27 Ændret til textarea, så hele texten vises #2013.11.29 indsat ny onfocus da chrome ikke satte curser efter tekst
+				print "<td valign = 'top'><textarea class=\"autosize inputbox ordreText comment\" id=\"comment\" rows=\"1\" cols=\"58\" name=\"beskrivelse0\" placeholder=\"" . htmlspecialchars((string)$beskrivelse[0], ENT_QUOTES, $charset, false) . "\" onfocus=\"document.forms[0].fokus.value=this.name; var val=this.value; this.value=''; this.value= val;\"></textarea></td>\n"; #2013.11.27 Ændret til textarea, så hele texten vises #2013.11.29 indsat ny onfocus da chrome ikke satte curser efter tekst
 				print "<td valign = 'top'><input class = 'inputbox' type = 'text' style=\"text-align:right\" size=\"10\" name=\"pris0\" placeholder=\"" . formatOrderUnitPrice($pris[0]) . "\"></td>\n";
 				print "<td valign = 'top'><input class = 'inputbox' type = 'text' style=\"text-align:right\" size=\"4\" name=\"raba0\">\n";
 				if ($procentfakt) print "</td><td valign = 'top'><input class = 'inputbox' type = 'text' style=\"text-align:right\" size=\"4\" name=\"proc0\" value=\"100,00\">\n";
@@ -7559,6 +7532,59 @@ function formatOrderUnitPrice($price)
 	}
 	$formatted = dkdecimal($price, 3);
 	return substr($formatted, -1) === '0' ? substr($formatted, 0, -1) : $formatted;
+}
+
+/**
+ * The new line's prefill for an item picked in the item lookup (SST-1176). A variant is picked by its barcode, which is
+ * only in variant_varer: the line gets the item's description with the variant's text and the variant's own price, as
+ * opret_ordrelinje() saves it on Gem (not on an item with a quantity discount, SST-959). Otherwise the item is looked up
+ * by number, alias or barcode in varer, as before. Nothing found gives an empty description, group 0 and no price.
+ *
+ * @param int    $itemId         varer.id of the picked item (0 when none)
+ * @param string $variantBarcode the picked variant's barcode, raw ('' when no variant was picked)
+ * @param string $varenr         the item number on the new line, raw
+ * @param string $art            the order's art ('DK' for a credit note gets no variant text, as in opret_ordrelinje())
+ * @return array{beskrivelse: string, gruppe: int, pris: float|string}
+ */
+function orderLookupPrefill(int $itemId, string $variantBarcode, string $varenr, string $art): array
+{
+	$variant = NULL;
+	if ($itemId && $variantBarcode !== '') {
+		$qVsc = db_escape_string(strtoupper($variantBarcode));
+		$qtxt = "select variant_type, variant_salgspris from variant_varer where vare_id = '$itemId' and upper(variant_stregkode) = '$qVsc'";
+		$variant = db_fetch_array(db_select($qtxt, __FILE__ . " linje " . __LINE__));
+	}
+	if ($variant) {
+		$r = db_fetch_array(db_select("select * from varer where id = '$itemId'", __FILE__ . " linje " . __LINE__));
+	} else {
+		$qVarenr = db_escape_string($varenr); // SST-1063 the picked item's number is raw
+		$r = db_fetch_array(db_select("select * from varer where varenr='$qVarenr' or varenr_alias='$qVarenr' or stregkode='$qVarenr'", __FILE__ . " linje " . __LINE__));
+	}
+	$prefill = array(
+		'beskrivelse' => (string)ifset($r, 'beskrivelse', ''),
+		'gruppe'      => (int)ifset($r, 'gruppe', 0),
+		'pris'        => ifset($r, 'salgspris', ''),
+	);
+	if ($variant && $r) {
+		$variantText = array();
+		foreach (explode(chr(9), (string)$variant['variant_type']) as $typeId) {
+			$qtxt = "select beskrivelse from variant_typer where id = '" . (int)$typeId . "'";
+			if ((int)$typeId && $rt = db_fetch_array(db_select($qtxt, __FILE__ . " linje " . __LINE__))) {
+				$variantText[] = $rt['beskrivelse'];
+			}
+		}
+		if ($art != 'DK' && $variantText) {
+			$prefill['beskrivelse'] .= ' ' . implode(' ', $variantText);
+		}
+		$mAntal = trim(explode(';', (string)$r['m_antal'])[0]);
+		if (!is_numeric($mAntal)) {
+			$mAntal = 0;
+		}
+		if ((float)$variant['variant_salgspris'] > 0 && !$mAntal) {
+			$prefill['pris'] = (float)$variant['variant_salgspris'];
+		}
+	}
+	return $prefill;
 }
 
 /**
