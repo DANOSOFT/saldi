@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- includes/crmFunctions.php --- ver 5.1.1 --- 2026.12.07 ---
+// --- includes/crmFunctions.php --- ver 5.1.1 --- 2026.12.18 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -36,6 +36,9 @@
 //                It restores the copy delete_entry kept in the session, once, and takes only the id from the browser; a legacy follow-up comes back open or done as it was.
 //                A restored meeting keeps the SEQUENCE its cancellation had, as it keeps its calendar UID, so the invitation sent again replaces the cancellation.
 //                send_invites reads the meeting under its row locks and sends only the invitations it has; with none left it sends nothing.
+// 20261218 CDX/ASR Translate case-board guidance and invalidate cached CRM texts when keyed wording changes.
+// 20261218 CDX/ASR Serialize case transitions and keep revision-checked undo snapshots in the initiating session.
+// 20261218 CDX/ASR Create customer contact persons directly in CRM without converting leads or changing existing primary contacts.
 //
 // Data model (existing unless marked new):
 //   historik     konto_id (customer), ansat_id (our employee = owner), kontakt_id (customer's contact person, ansatte),
@@ -66,6 +69,7 @@
 
 require_once __DIR__ . '/crmPermissions.php';
 require_once __DIR__ . '/crmLeadFunctions.php';
+require_once __DIR__ . '/crmContactFunctions.php';
 
 if (!function_exists('crm_is_mysql')) {
 
@@ -586,8 +590,17 @@ function crm_texts(?int $lang = null): array
 		return $cache[$lang];
 	}
 	$ids = crm_text_ids();
+	$keyed = array(
+		'crm.board.customers_notice' => 'Tavlen viser sager. Kunder uden åbne sager findes under Kunder.',
+		'crm.board.groups_help' => 'Hver gruppe bliver en tavle under Sager. Flytning og afslutning ændrer kun den valgte sag. Kundens status ændres kun, hvis du vælger det særskilt.',
+		'crm.board.starter_help' => 'Forslag: en salgstavle med Henvendelse › Tilbud sendt › Forhandling. Sager afsluttes som Vundet eller Tabt.',
+		'crm.board.stages_help' => 'Statusnavnene bruges også på debitorkortet, men sagens stadie og kundens status gemmes hver for sig. Rækkefølgen her er rækkefølgen på tavlen.',
+		'crm.contact.add' => 'Tilføj kontaktperson',
+		'crm.contact.created' => 'Kontaktperson oprettet',
+		'crm.contact.name_required' => 'Skriv et navn på kontaktpersonen.',
+	);
 	// The Danish texts are part of the key, so a reworded text is picked up without logging in again.
-	$cacheKey = 'crm_txt_permissions_' . $lang . '_' . md5(implode("\n", $ids));
+	$cacheKey = 'crm_txt_permissions_' . $lang . '_' . md5(implode("\n", $ids) . "\n" . implode("\n", $keyed));
 	if (isset($_SESSION[$cacheKey]) && is_array($_SESSION[$cacheKey])) {
 		return $cache[$lang] = $_SESSION[$cacheKey];
 	}
@@ -617,6 +630,9 @@ function crm_texts(?int $lang = null): array
 		$out[$da] = isset($have[$id]) ? $have[$id] : $da;
 	}
 	$out['Du kan se CRM, men ændringer kræver skriveadgang til CRM.'] = crm_out(findtekst('crm.access.read_only|Du kan se CRM, men ændringer kræver skriveadgang til CRM.', $lang));
+	foreach ($keyed as $textKey => $danish) {
+		$out[$danish] = crm_out(findtekst($textKey . '|' . $danish, $lang));
+	}
 	$_SESSION[$cacheKey] = $out;
 	return $cache[$lang] = $out;
 }
@@ -1217,6 +1233,85 @@ function crm_deal_from(): string
 	return date('Y-m-d', strtotime('-1 year'));
 }
 
+/**
+ * Read revision counters under the case row lock, using a current read also on MySQL.
+ * @param int[] $ids
+ * @return array<int, int> Case id => committed lifecycle revision.
+ */
+function crm_deal_revisions(array $ids): array
+{
+	$out = array();
+	if (!$ids) return $out;
+	$names = array_map(function ($id) {
+		return "'case_" . (int) $id . "'";
+	}, $ids);
+	$q = db_select("select var_name, var_value from settings where var_grp = 'crm_deal_revision' and coalesce(user_id, 0) = 0 and var_name in (" . implode(',', $names) . ") for update", __FILE__ . " linje " . __LINE__);
+	while ($r = db_fetch_array($q)) {
+		$id = (int) substr((string) $r['var_name'], 5);
+		$out[$id] = max($out[$id] ?? 0, (int) $r['var_value']);
+	}
+	return $out;
+}
+
+/** Advance only while holding the case row lock in crmApi.php's existing transaction. */
+function crm_deal_advance_revision(int $id, int $revision): int
+{
+	$next = $revision + 1;
+	$where = "var_grp = 'crm_deal_revision' and var_name = 'case_$id' and coalesce(user_id, 0) = 0";
+	if (db_fetch_array(db_select("select id from settings where $where for update", __FILE__ . " linje " . __LINE__))) {
+		db_modify("update settings set var_value = '$next' where $where", __FILE__ . " linje " . __LINE__);
+	} else {
+		db_modify("insert into settings (var_grp, var_name, var_value, user_id) values ('crm_deal_revision', 'case_$id', '$next', 0)", __FILE__ . " linje " . __LINE__);
+	}
+	return $next;
+}
+
+/** @param array<string, mixed> $input */
+function crm_deal_expected_matches(array $input, int $revision): bool
+{
+	if (!array_key_exists('expected', $input)) return true;
+	$value = $input['expected'];
+	return (is_int($value) || is_string($value)) && ctype_digit((string) $value) && (string) $value === (string) $revision;
+}
+
+/**
+ * @param array<string, mixed> $row
+ * @return array{stage: ?string, state: ?string, stage_since: ?string, closed: ?string, lost_reason: ?string}
+ */
+function crm_deal_snapshot(array $row): array
+{
+	return array_intersect_key($row, array_flip(array('stage', 'state', 'stage_since', 'closed', 'lost_reason')));
+}
+
+/** The database and signed-in user both form part of a session's case-undo namespace. */
+function crm_deal_undo_ledger(): string
+{
+	return (string) ($GLOBALS['db'] ?? '') . ':' . (int) ($GLOBALS['bruger_id'] ?? 0);
+}
+
+/**
+ * Keep the authoritative before/after pair and only the fields this transition changed.
+ * @param array<string, mixed> $before Locked case row before the transition.
+ * @param array<string, mixed> $after Locked case row after the transition.
+ * @return array{id: int, hid: int, before: array<string, mixed>, rev: int}
+ */
+function crm_deal_keep_undo(array $before, array $after, int $hid, int $revision): array
+{
+	$id = (int) $before['id'];
+	$old = crm_deal_snapshot($before);
+	$new = crm_deal_snapshot($after);
+	$changed = array();
+	foreach ($old as $key => $value) {
+		if ($value !== $new[$key]) $changed[$key] = $value;
+	}
+	$ledger = crm_deal_undo_ledger();
+	$kept = $_SESSION['crm_deal_undo'][$ledger] ?? array();
+	$kept[$hid] = array('id' => $id, 'cid' => (int) $before['konto_id'], 'before' => $changed, 'after' => $new, 'rev' => $revision);
+	$_SESSION['crm_deal_undo'][$ledger] = array_slice($kept, -20, null, true);
+	$old['lost_reason'] = crm_out($old['lost_reason']);
+	return array('id' => $id, 'hid' => $hid, 'before' => $old, 'rev' => $revision);
+}
+
 /** $cid > 0: all deals of that customer, however old (the drawer, review R55). */
 function crm_deals(int $cid = 0): array
 {
@@ -1227,7 +1322,9 @@ function crm_deals(int $cid = 0): array
 	$from = crm_deal_from();
 	$which = $cid > 0 ? "d.konto_id = $cid and d.state in ('open', 'won', 'lost')" : "(d.state = 'open' or (d.state in ('won', 'lost') and d.closed >= '$from'))";
 	// deleted deals (state 'deleted', review R30) are kept for undo but never shown; document sums in the company's currency
-	$q = db_select("select d.*, o.ordrenr as doc_nr, o.fakturanr as doc_fnr, o.status as doc_status, o.sum * coalesce(nullif(o.valutakurs, 0), 100) / 100 as doc_sum, o.art as doc_art from crm_deals d "
+	// The row and its revision must come from one database snapshot, including during another user's move.
+	$q = db_select("select d.*, coalesce(rv.revision, 0) as crm_revision, o.ordrenr as doc_nr, o.fakturanr as doc_fnr, o.status as doc_status, o.sum * coalesce(nullif(o.valutakurs, 0), 100) / 100 as doc_sum, o.art as doc_art from crm_deals d "
+		. "left join (select var_name, max(cast(var_value as decimal(20,0))) as revision from settings where var_grp = 'crm_deal_revision' and coalesce(user_id, 0) = 0 group by var_name) rv on rv.var_name = concat('case_', d.id) "
 		. "left join ordrer o on o.id = d.ordre_id where $which order by d.id", __FILE__ . " linje " . __LINE__);
 	while ($r = db_fetch_array($q)) {
 		// an invoiced document is named by its invoice number (review R38)
@@ -1237,6 +1334,7 @@ function crm_deals(int $cid = 0): array
 			'st' => trim((string) $r['stage']), 'state' => (string) $r['state'], 'close' => (string) $r['expected_close'],
 			'own' => (int) $r['ansat_id'], 'since' => (string) ($r['stage_since'] ?: $r['created']), 'closed' => (string) $r['closed'],
 			'reason' => crm_out($r['lost_reason']),
+			'rev' => (int) $r['crm_revision'],
 			'doc' => $doc,
 			'with' => array(),
 		);
@@ -1867,6 +1965,9 @@ function crm_action(string $action, array $in): array
 	}
 	$me = (int) $ansat_id;
 	switch ($action) {
+		case 'add_contact':
+			return crm_add_contact($in);
+
 		case 'save_lead':
 			return crm_save_lead($in, $me);
 
@@ -2188,57 +2289,89 @@ function crm_action(string $action, array $in): array
 
 		case 'move_deal':
 			$id = (int) $in['id'];
-			$d = db_fetch_array(db_select("select * from crm_deals where id = $id", __FILE__ . " linje " . __LINE__));
-			if (!$d) return array('error' => 'deal');
-			$before = array('stage' => $d['stage'], 'state' => $d['state'], 'stage_since' => $d['stage_since'], 'closed' => $d['closed'], 'lost_reason' => crm_out($d['lost_reason']));
+			// crmApi.php owns the transaction: stage, outcome, history and revision commit together under this lock.
+			$d = db_fetch_array(db_select("select * from crm_deals where id = $id for update", __FILE__ . " linje " . __LINE__));
+			if (!$d || $d['state'] === 'deleted') return array('error' => 'deal');
+			$revision = crm_deal_revisions(array($id))[$id] ?? 0;
+			$hasStage = array_key_exists('st', $in);
+			$hasState = array_key_exists('state', $in);
+			$stage = $hasStage ? preg_replace('/[^0-9A-Za-z_-]/', '', (string) $in['st']) : (string) $d['stage'];
+			$state = $hasState ? (string) $in['state'] : (string) $d['state'];
+			if ((!$hasStage && !$hasState) || strlen($stage) > 10 || !in_array($state, array('won', 'lost', 'open'), true)) return array('error' => 'fields');
+			$reason = $hasState ? ($state === 'lost' ? crm_in_raw($in['reason'] ?? '') : '') : (string) $d['lost_reason'];
+			$stageChanged = $hasStage && $stage !== (string) $d['stage'];
+			$stateChanged = $hasState && $state !== (string) $d['state'];
+			$reasonChanged = $hasState && $reason !== (string) $d['lost_reason'];
+			// A retry after a successful response was lost must not log or notify the same transition twice.
+			if (!$stageChanged && !$stateChanged && !$reasonChanged) return array('id' => $id, 'unchanged' => true, 'rev' => $revision);
+			if (!crm_deal_expected_matches($in, $revision)) return array('error' => 'conflict');
 			$today = date('Y-m-d');
-			if (!empty($in['state'])) {
-				$state = in_array($in['state'], array('won', 'lost', 'open'), true) ? $in['state'] : 'open';
-				$reason = crm_in($in['reason'] ?? '');
-				db_modify("update crm_deals set state = '$state', closed = " . ($state === 'open' ? 'NULL' : "'$today'") . ", lost_reason = '$reason' where id = $id", __FILE__ . " linje " . __LINE__);
-				$label = $state === 'won' ? crm_t('vundet') : ($state === 'lost' ? crm_t('tabt') . (trim((string) ($in['reason'] ?? '')) !== '' ? ' – ' . trim((string) $in['reason']) : '') : crm_t('genåbnet'));
+			$sets = $labels = array();
+			if ($stageChanged) {
+				$sets[] = "stage = '$stage', stage_since = '$today'";
+				$labels[] = crm_status_name((string) $d['stage']) . ' → ' . crm_status_name($stage);
+			}
+			if ($stateChanged || $reasonChanged) {
+				$sets[] = "state = '$state', lost_reason = '" . db_escape_string($reason) . "'";
+				if ($stateChanged) $sets[] = "closed = " . ($state === 'open' ? 'NULL' : "'$today'");
+				$labels[] = $state === 'won' ? crm_t('vundet') : ($state === 'lost' ? crm_t('tabt') . ($reason !== '' ? ' – ' . crm_out($reason) : '') : crm_t('genåbnet'));
+			}
+			db_modify("update crm_deals set " . implode(', ', $sets) . " where id = $id", __FILE__ . " linje " . __LINE__);
+			if ($stateChanged) {
 				if ($state === 'open') {
 					crm_notif_drop("crm:deal:$id:won");
 					crm_notif_drop("crm:deal:$id:lost");
 				} elseif ((int) $d['ansat_id'] !== $me) {
 					crm_notify_deal($d, $state);
 				}
-			} else {
-				$stage = preg_replace('/[^0-9A-Za-z_-]/', '', (string) $in['st']);
-				db_modify("update crm_deals set stage = '$stage', stage_since = '$today' where id = $id", __FILE__ . " linje " . __LINE__);
-				$label = crm_status_name((string) $d['stage']) . ' → ' . crm_status_name($stage);
 			}
-			$hid = crm_insert_entry((int) $d['konto_id'], 'deal', $me, 0, crm_t('Sag »%s«: %s', crm_out($d['title']), $label), null);
-			return array('id' => $id, 'hid' => $hid, 'before' => $before);
+			$hid = crm_insert_entry((int) $d['konto_id'], 'deal', $me, 0, crm_t('Sag »%s«: %s', crm_out($d['title']), implode(' · ', $labels)), null);
+			$revision = crm_deal_advance_revision($id, $revision);
+			$after = db_fetch_array(db_select("select * from crm_deals where id = $id for update", __FILE__ . " linje " . __LINE__));
+			return crm_deal_keep_undo($d, $after, $hid, $revision);
 
 		case 'restore_deal':
 			$id = (int) $in['id'];
-			$b = (array) $in['before'];
-			$stage = preg_replace('/[^0-9A-Za-z_-]/', '', (string) ($b['stage'] ?? ''));
-			$state = in_array($b['state'] ?? '', array('won', 'lost', 'open'), true) ? $b['state'] : 'open';
-			$since = crm_date($b['stage_since'] ?? '');
-			$closed = crm_date($b['closed'] ?? '');
-			db_modify("update crm_deals set stage = '$stage', state = '$state', stage_since = " . ($since ? "'$since'" : 'NULL') . ", closed = " . ($closed ? "'$closed'" : 'NULL') . ", lost_reason = '" . crm_in($b['lost_reason'] ?? '') . "' where id = $id", __FILE__ . " linje " . __LINE__);
-			if (!empty($in['remove'])) {
-				db_modify("delete from historik where id = " . (int) $in['remove'] . " and type = 'deal'", __FILE__ . " linje " . __LINE__);
+			$hid = (int) ($in['remove'] ?? 0);
+			$ledger = crm_deal_undo_ledger();
+			$undo = $_SESSION['crm_deal_undo'][$ledger][$hid] ?? null;
+			if (!is_array($undo) || $undo['id'] !== $id) return array('error' => 'gone');
+			$d = db_fetch_array(db_select("select * from crm_deals where id = $id for update", __FILE__ . " linje " . __LINE__));
+			if (!$d) return array('error' => 'gone');
+			$revision = crm_deal_revisions(array($id))[$id] ?? 0;
+			if ($revision !== $undo['rev'] || (int) $d['konto_id'] !== $undo['cid'] || crm_deal_snapshot($d) !== $undo['after']) return array('error' => 'conflict');
+			$cid = (int) $undo['cid'];
+			$history = db_fetch_array(db_select("select id from historik where id = $hid and konto_id = $cid and type = 'deal' for update", __FILE__ . " linje " . __LINE__));
+			if (!$history) return array('error' => 'gone');
+			$sets = array();
+			foreach ($undo['before'] as $field => $value) {
+				$sets[] = $field . ' = ' . ($value === null ? 'NULL' : "'" . db_escape_string($value) . "'");
 			}
-			if ($state === 'open') {
-				crm_notif_drop("crm:deal:$id:won");
-				crm_notif_drop("crm:deal:$id:lost");
+			db_modify("update crm_deals set " . implode(', ', $sets) . " where id = $id", __FILE__ . " linje " . __LINE__);
+			db_modify("delete from historik where id = $hid and konto_id = $cid and type = 'deal'", __FILE__ . " linje " . __LINE__);
+			// Only an outcome changed by this transition may have its notification removed. A stage undo leaves them alone.
+			if (array_key_exists('state', $undo['before']) && in_array($d['state'], array('won', 'lost'), true)) {
+				crm_notif_drop("crm:deal:$id:" . $d['state']);
 			}
-			return array('id' => $id);
+			$revision = crm_deal_advance_revision($id, $revision);
+			unset($_SESSION['crm_deal_undo'][$ledger][$hid]);
+			return array('id' => $id, 'rev' => $revision);
 
 		case 'delete_deal':
 			// soft: state 'deleted' (never shown), logged in the history, undone with restore_deal (review R30)
 			$id = (int) $in['id'];
-			$d = db_fetch_array(db_select("select * from crm_deals where id = $id", __FILE__ . " linje " . __LINE__));
+			$d = db_fetch_array(db_select("select * from crm_deals where id = $id for update", __FILE__ . " linje " . __LINE__));
 			if (!$d) return array('error' => 'deal');
-			$before = array('stage' => $d['stage'], 'state' => $d['state'], 'stage_since' => $d['stage_since'], 'closed' => $d['closed'], 'lost_reason' => crm_out($d['lost_reason']));
+			$revision = crm_deal_revisions(array($id))[$id] ?? 0;
+			if ($d['state'] === 'deleted') return array('id' => $id, 'unchanged' => true, 'rev' => $revision);
+			if (!crm_deal_expected_matches($in, $revision)) return array('error' => 'conflict');
 			db_modify("update crm_deals set state = 'deleted', closed = '" . date('Y-m-d') . "' where id = $id", __FILE__ . " linje " . __LINE__);
 			crm_notif_drop("crm:deal:$id:%");
 			crm_notif_drop("crm:dm:$id:%");
 			$hid = crm_insert_entry((int) $d['konto_id'], 'deal', $me, 0, crm_t('Sag »%s«: %s', crm_out($d['title']), crm_t('slettet')), null);
-			return array('id' => $id, 'hid' => $hid, 'before' => $before);
+			$revision = crm_deal_advance_revision($id, $revision);
+			$after = db_fetch_array(db_select("select * from crm_deals where id = $id for update", __FILE__ . " linje " . __LINE__));
+			return crm_deal_keep_undo($d, $after, $hid, $revision);
 
 		case 'save_meeting':
 			// 20261029 a meeting with a time, colleagues and (when ticked) calendar invitations; $in['id'] edits one
