@@ -96,7 +96,9 @@ background access to at most four fetches per account per day (bank/PSD2 limit f
 1. Snapshot/backup the server and company databases (policy for the Saldi VPS: snapshot first).
 2. Deploy the code. No manual SQL: the `bank_*` tables are created on the next login of each company
    (`includes/betweenUpdates.php`). The worker does not create them; until that login it prints
-   `schema_missing` for the company and skips it.
+   `schema_missing` for the company and skips it. The same holds for a column added to an existing `bank_*`
+   table (e.g. `not_seen_at`): it is installed at the company's next login, so automatic fetching for that
+   company pauses until someone logs in.
 3. Place the private key and set the four configuration values (section 2). Register the production
    redirect URL on the production application in the Enable Banking control panel. Production
    applications accept only `https` redirect URLs (`http://localhost` is rejected with "uses unsupported

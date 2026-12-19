@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- bank_integration/includes/ebSchema.php --- ver 5.1.1 --- 2026-11-19 ---
+// --- bank_integration/includes/ebSchema.php --- ver 5.1.1 --- 2026-12-18 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -32,6 +32,7 @@
 // 20261116 CL/LH Pull model: no journal pointer, automatic import or journal line cap; the never-released upgrade steps are gone.
 // 20261116 CL/LH ebEnsureSchema() moved to includes/opdat_func/ebSchemaInstall.php: the tables are created by the update chain only.
 // 20261119 CL/LH bank_transactions.balance_after and day_position (the bank's order within a day), added to tables created before them.
+// 20261218 LOE SST-1158 bank_transactions.not_seen_at marks a reference line the bank no longer sends, for the feed hint on imported lines.
 
 require_once __DIR__ . '/ebDb.php';
 
@@ -87,7 +88,8 @@ function ebSchemaTables(): array
 /** @return array<string, array<string, string>> Columns added after the first tables, per table: name => type. */
 function ebSchemaAddedColumns(): array
 {
-    return ['bank_transactions' => ['balance_after' => (ebMysql() ? 'DECIMAL(15,3)' : 'NUMERIC(15,3)') . ' NULL', 'day_position' => 'INT NULL']];
+    return ['bank_transactions' => ['balance_after' => (ebMysql() ? 'DECIMAL(15,3)' : 'NUMERIC(15,3)') . ' NULL', 'day_position' => 'INT NULL',
+        'not_seen_at' => (ebMysql() ? 'DATETIME' : 'TIMESTAMP') . ' NULL']];
 }
 
 /** @return bool Whether a column exists in the current tenant schema. */

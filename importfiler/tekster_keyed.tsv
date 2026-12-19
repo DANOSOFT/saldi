@@ -221,6 +221,7 @@ bank.feed.ledger_n	Konto %s	Account %s	Konto %s
 bank.feed.line_deleted	Linjen er slettet i kassekladden	The line has been deleted in the cash journal	Linjen er slettet i kassekladden
 bank.feed.manage	Administrér	Manage	Administrer
 bank.feed.move_duplicate_confirm	Flyt posteringen til Nye, selv om en ens postering allerede findes?	Move the entry to New, even though an identical entry already exists?	Flytte posteringen til Nye, selv om en lik postering allerede finnes?
+bank.feed.move_not_seen_confirm	Flyt posteringen til Nye, selv om banken ikke sendte den ved den seneste fulde hentning?	Move the entry to New even though the bank did not send it in the last complete fetch?	Flytt posteringen til Nye selv om banken ikke sendte den ved siste fulle henting?
 bank.feed.move_to_new	Flyt til Nye	Move to New	Flytt til Nye
 bank.feed.never_fetched	Endnu ikke hentet	Not fetched yet	Ikke hentet ennå
 bank.feed.never_imported	Endnu ingen	None yet	Ingen ennå
@@ -243,6 +244,7 @@ bank.feed.none_new	Der er ingen nye posteringer lige nu.	There are no new entrie
 bank.feed.none_text	Når en bankkonto er forbundet, henter Saldi kontoens posteringer fra banken flere gange i døgnet. Du vælger selv, hvilke posteringer der skal lægges i kassekladden, hvor du udfylder modkonto og vedhæfter bilag.	When a bank account is connected, Saldi fetches the account's entries from the bank several times a day. You choose which entries are added to the cash journal, where you fill in the contra account and attach vouchers.	Når en bankkonto er tilkoblet, henter Saldi kontoens posteringer fra banken flere ganger i døgnet. Du velger selv hvilke posteringer som skal legges i kassekladden, der du fyller ut motkonto og legger ved bilag.
 bank.feed.none_title	Ingen bankforbindelse endnu	No bank connection yet	Ingen bankforbindelse ennå
 bank.feed.not_imported_reason	Ikke lagt i kassekladden: %s	Not added to the cash journal: %s	Ikke lagt i kassekladden: %s
+bank.feed.not_seen	Ikke set ved seneste fulde hentning - kontrollér mod kontoudtoget	Not seen in the last complete fetch - check against the bank statement	Ikke sett ved siste fulle henting - kontroller mot kontoutskriften
 bank.feed.nothing_imported	Ingen posteringer er lagt i kassekladden.	No entries were added to the cash journal.	Ingen posteringer er lagt i kassekladden.
 bank.feed.nothing_yet	Der er endnu ikke hentet nogen posteringer for kontoen.	No entries have been fetched for the account yet.	Det er ikke hentet noen posteringer for kontoen ennå.
 bank.feed.nothing_yet_hint	Brug Hent nu, eller vent på næste automatiske hentning. Bagefter vælger du under Nye, hvilke posteringer der skal i kassekladden.	Use Fetch now, or wait for the next automatic fetch. Then, under New, choose which entries go into the cash journal.	Bruk Hent nå, eller vent på neste automatiske henting. Etterpå velger du under Nye hvilke posteringer som skal i kassekladden.
@@ -328,6 +330,7 @@ bank.reason.closed_period	Momsperioden for datoen er lukket	The VAT period for t
 bank.reason.missing_date	Banken har ikke sendt en bogføringsdato	The bank has not sent a posting date	Banken har ikke sendt en bokføringsdato
 bank.reason.no_ledger_account	Bogføringskontoen findes ikke eller er lukket i kontoplanen for året	The posting account does not exist or is closed in the chart of accounts for the year	Bokføringskontoen finnes ikke eller er lukket i kontoplanen for året
 bank.reason.not_pending	Posteringen ligger ikke længere under Nye	The entry is no longer under New	Posteringen ligger ikke lenger under Nye
+bank.reason.not_seen	Ikke set ved seneste fulde hentning	Not seen in the last complete fetch	Ikke sett ved siste fulle henting
 bank.reason.outside_fiscal_year	Datoen ligger uden for det regnskabsår, du arbejder i	The date is outside the financial year you are working in	Datoen ligger utenfor regnskapsåret du arbeider i
 bank.reason.possible_duplicate	Mulig dublet - en ens postering findes allerede	Possible duplicate - an identical entry already exists	Mulig duplikat - en lik postering finnes allerede
 bank.reason.unsupported_currency	Valutaen understøttes ikke - kun DKK	The currency is not supported - DKK only	Valutaen støttes ikke - bare DKK
