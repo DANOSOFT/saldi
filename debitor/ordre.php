@@ -311,8 +311,8 @@
 //                 The DFM credentials are no longer logged to a fixed debug file outside the regnskab.
 //                 The block reads the posted pickup group as an integer and its optional fields with ifset(), and includes dfm_consignment.php from __DIR__.
 // 20261218 CL/MMR Merged master into MB-178.
-// 20261219 CL/MMR SST-1176 A variant picked in the item lookup (?vare_id=..&vsc=<variant barcode>) prefills the new line from the picked item, the variant's text and its own price,
-//                 as opret_ordrelinje() saves it on Gem; no reads from an empty lookup and no item group query with an empty kodenr (SQL error on prices incl. VAT).
+// 20261219 CL/MMR SST-1176 A variant picked in the item lookup (?vare_id=..&vsc=<variant barcode>) prefills the new line from the picked item, the variant's text and its own price, as opret_ordrelinje() saves it on Gem.
+//                 The prefill no longer reads from an empty lookup or queries the item group with an empty kodenr (SQL error on prices incl. VAT).
 //                 The VAT-free check reads box7 from its own result ($r, was the unset $r2).
 
 /**
