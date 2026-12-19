@@ -53,6 +53,7 @@
 // 20261219 CL/MMR SST-1122 createBooking takes only days written YYYY-MM-DD: a day that does not exist, another format or a time of day is answered 400 with no hold.
 //                 The noon cases of SST-999 are such requests now; the booking pages send days only, and rental_extend_for_closed_days() keeps its own noon cases (RentalClosedDaysTest).
 //                 A hold that cannot be written is answered with a JSON error and leaves nothing behind, and the stand can be booked afterwards.
+//                 Year 0000 is answered 400 too: PHP reads it, but the order's dates in PostgreSQL do not take it, so it left a hold without an order (Codex round 1).
 
 require_once __DIR__ . '/../support/CharacterizationTestCase.php';
 require_once __DIR__ . '/support/PublicBookingDatabase.php';
@@ -598,6 +599,8 @@ final class RemoteBookingOverlapTest extends CharacterizationTestCase
         return self::onEveryEndpoint([
             'a first day that does not exist (30 February)' => ['2027-02-30', '2027-03-05'],
             'a last day that does not exist (31 April)'     => ['2027-04-24', '2027-04-31'],
+            'year 0000'                                     => ['0000-01-01', '0000-01-02'],
+            'year 0000, its leap day'                       => ['0000-02-29', '0000-03-01'],
             'days written DD/MM/YYYY'                       => ['11/12/2026', '18/12/2026'],
             'days with a time of day'                       => ['2026-12-11 12:00', '2026-12-18 12:00'],
             'relative days'                                 => ['tomorrow', '+8 days'],
