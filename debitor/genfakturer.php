@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// ---------debitor/genfakturer.php-----ver 5.1.1-----2026-11-17------
+// ---------debitor/genfakturer.php-----ver 5.1.1-----2026-12-17------
 // LICENS
 //
 // Dette program er fri software. Du kan gendistribuere det og / eller
@@ -44,6 +44,7 @@
 // 20261117 CL/ASR genfakt() copies the lines' rabatart and omvbet and the order's omvbet.
 //                 A discount in kr per unit became a percentage on the copy, and a reverse-charge line was charged VAT.
 //                 With Opdater priser, the copy's total counts a discount in kr per unit as kr.
+// 20261217 CL/SZ MB-150 The comment on Ingen invoices no longer says formularprint() stops the batch at them.
 
 @session_start();
 $s_id=session_id();
@@ -181,7 +182,7 @@ if ($_POST) {
 					$pbs_fejl++;
 				}
 			} elseif ($komplet && $r && $r['udskriv_til']=='ingen') {
-				// formularprint() stops a whole batch at an invoice with «Udskriv til» = Ingen, so these stay out of the pop-up.
+				// An invoice with «Udskriv til» = Ingen makes nothing to print or mail; it stays out of the pop-up and the receipt counts it.
 				$ingen_antal++;
 			} else {
 				if ($udskriv_antal) $udskriv.=",$id";
