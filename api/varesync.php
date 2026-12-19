@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- api/varesync.php --- ver 5.1.1 --- 2026.12.04 ---
+// --- api/varesync.php --- ver 5.1.1 --- 2026.12.09 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -40,7 +40,12 @@
 // 20261105 CL/SZ MB-133 Initialize $stockVariant and $vt_id so a new variant no longer hits a fatal count() on null when the file has no qty column or variant_typer is empty.
 // 20261105 CL/SZ MB-134 Product qty column is cast to float, so a qty file no longer dies on its header line under PHP 8.
 // 20261105 CL/SZ MB-119 'Opdater fra shop' only adds a shop_varer link when the row has a shop id, so a row without one no longer blocks the real link on a later sync.
+// 20261125 CL/SZ MB-145 A variant label that exists under another category is created under its own category, so the variant no longer gets variant_type 0. The last stock message names the item instead of a variant-file value. Variant labels are escaped in these queries.
+// 20261125 CL/SZ MB-192 Every variant barcode is read for the product barcode check, not only the last one, and each clash message ends its line. The barcode messages are shown when the run stops at a missing variant file.
+// 20261126 CL/SZ MB-192 The variant barcode check compares the barcodes as text, so 01234 no longer matches a variant's 1234.
 // 20261204 CL/MMR SST-1087 Sets the item is part of are recalculated when the sync changes its cost price.
+// 20261209 CL/SZ MB-145 A variant label is converted to the connection encoding when the line is read, so the existing-label check matches what was stored.
+//                It no longer adds the label again on every sync when the shop's encoding differs from the database's.
 
 
 function varesync($valg) {
@@ -113,6 +118,7 @@ function varesync($valg) {
 	$q = db_select($qtxt,__FILE__ . " linje " . __LINE__);
 	while ($r=db_fetch_array($q)) {
 		$varBarCode[$x]=$r['variant_stregkode'];
+		$x++;
 	}
 	$header="User-Agent: Mozilla/5.0 Gecko/20100101 Firefox/23.0";
 	file_put_contents("../temp/$db/restApiVarer.log","db = $db\n", FILE_APPEND);
@@ -214,12 +220,13 @@ if ($brugernavn=='phr') echo "$varenr[$y]	$stregkode[$y]<br>";
 #			alert("Stregkode $stregkode[$y] bruges også i $dbvnr:$dbbesk\\n stregkode slettes for $varenr[$y]:$beskrivelse[$y]");
 			$showtxt.="Stregkode $stregkode[$y] bruges også i $dbvnr:$dbbesk -- stregkode slettet for $varenr[$y]:$beskrivelse[$y]<br>";
 			$stregkode[$y]=NULL;
-		} elseif ($stregkode[$y] && in_array($stregkode[$y],$varBarCode)) {
-			$showtxt.="Stregkode $stregkode[$y] bruges også i varianter,  -- stregkode slettet for $varenr[$y]:$beskrivelse[$y]";
+		} elseif ($stregkode[$y] && in_array((string)$stregkode[$y],$varBarCode,true)) {
+			$showtxt.="Stregkode $stregkode[$y] bruges også i varianter,  -- stregkode slettet for $varenr[$y]:$beskrivelse[$y]<br>";
 			$stregkode[$y]=NULL;
 		}
 		$strktjek[$y]=$stregkode[$y];
 		$vnrtjek[$y]="'". $varenr[$y] ."'";
+		$itemNo[$y]=$varenr[$y]; # 20261125 kept for the last stock message, the variant step reuses $varenr
 		$beskrivelse[$y]=db_escape_string($beskrivelse[$y]);
 		$varenr[$y]=db_escape_string($varenr[$y]);
 
@@ -334,7 +341,10 @@ echo 	"cd ../temp/$db/<br>wget $lf<br>";
 #		$result=system ($systxt);
 		if (file_exists("../temp/$db/$sfn.csv")) unlink("../temp/$db/$sfn.csv");
 		system ("cd ../temp/$db/\nwget $sf\n");
-		if (!file_exists("../temp/$db/$vfn.csv")) exit;
+		if (!file_exists("../temp/$db/$vfn.csv")) {
+			echo $showtxt;
+			exit;
+		}
 		if (file_exists("../temp/$db/$sfn.csv")) {
 			$stockfile=file_get_contents("../temp/$db/$sfn.csv");
 #			unlink("../temp/$db/$sfn.csv");
@@ -355,7 +365,10 @@ echo 	"cd ../temp/$db/<br>wget $lf<br>";
 		if (file_exists("../temp/$db/$vfn.csv")) unlink ("../temp/$db/$vfn.csv");
 		$systxt="cd ../temp/$db/\nwget --no-cache --no-check-certificate --header='$header' '$lf'\n";
 		$result=system ($systxt);
-		if (!file_exists("../temp/$db/$vfn.csv")) exit;
+		if (!file_exists("../temp/$db/$vfn.csv")) {
+			echo $showtxt;
+			exit;
+		}
 	}
 	$indhold=file_get_contents("../temp/$db/$vfn.csv");
 #	unlink("../temp/$db/$vfn.csv");
@@ -381,7 +394,7 @@ echo 	"cd ../temp/$db/<br>wget $lf<br>";
 		$varenr[$y]       = trim(trim($varenr[$y],'"'));
 		$variant_id[$y]   = trim(trim($variant_id[$y],'"'));
 		$stregkode[$y]    = trim(trim($stregkode[$y],'"'));
-		$variant[$y]      = trim(trim($variant[$y],'"'));
+		$variant[$y]      = db_normalize_encoding(trim(trim($variant[$y],'"'))); # 20261209 compared with variant_typer below
 		$variant_type[$y] = trim(trim($variant_type[$y],'"'));
 		$variant_text[$y] = trim(trim($variant_text[$y],'"'));
 		$stock[$y]        = trim(trim($stock[$y],'"'));
@@ -427,18 +440,26 @@ echo 	"cd ../temp/$db/<br>wget $lf<br>";
 			$mangler[$m]=$variant_type[$y];
 			$m++;
 		}
-		if (!in_array($variant[$y],$vt_var)) {
-			for ($z=0;$z<count($var_type);$z++) {
-			if ($var_type[$z]==$variant_type[$y]) {
-					$qtxt="insert into variant_typer (beskrivelse,variant_id) values ('$variant[$y]','$var_id[$z]')";
-					db_modify($qtxt,__FILE__ . " linje " . __LINE__);
-					$qtxt="select id from variant_typer where beskrivelse='$variant[$y]' and variant_id='$var_id[$z]'";
-					$r=db_fetch_array(db_select($qtxt,__FILE__ . " linje " . __LINE__));
-					$v=count($vt_id);
-					$vt_id[$v]=$r['id'];
-					$vt_var_id[$v]=$var_id[$z];
-					$vt_var[$v]=$variant[$y];
+		for ($z=0;$z<count($var_type);$z++) {
+			if ($var_type[$z]!=$variant_type[$y]) {
+				continue;
+			}
+			$vtExists = false; # 20261125 the label counts as existing only under this category
+			for ($x=0;$x<count($vt_id);$x++) {
+				if ($vt_var[$x]==$variant[$y] && $vt_var_id[$x]==$var_id[$z]) {
+					$vtExists = true;
 				}
+			}
+			if (!$vtExists) {
+				$variantSql = db_escape_string($variant[$y], false);
+				$qtxt="insert into variant_typer (beskrivelse,variant_id) values ('$variantSql','$var_id[$z]')";
+				db_modify($qtxt,__FILE__ . " linje " . __LINE__);
+				$qtxt="select id from variant_typer where beskrivelse='$variantSql' and variant_id='$var_id[$z]'";
+				$r=db_fetch_array(db_select($qtxt,__FILE__ . " linje " . __LINE__));
+				$v=count($vt_id);
+				$vt_id[$v]=$r['id'];
+				$vt_var_id[$v]=$var_id[$z];
+				$vt_var[$v]=$variant[$y];
 			}
 		}
 		for ($x=0;$x<count($var_id);$x++) {
@@ -487,7 +508,8 @@ echo 	"cd ../temp/$db/<br>wget $lf<br>";
 #echo $r['saldi_id'] ." && $variantVareId[$y] != ". $r['saldi_id'] ."<br>";
 		if (isset($r['saldi_id']) && $variantVareId[$y] != $r['saldi_id']) {
 			$variantVareId[$y] = $r['saldi_id'];
-			$qtxt = "select id from variant_typer where beskrivelse = '$variant[$y]'";
+			$qtxt = "select id from variant_typer where beskrivelse = '" . db_escape_string($variant[$y], false) . "'";
+			if ($s_var_id[$y]) $qtxt.= " and variant_id = '" . (int)$s_var_id[$y] . "'"; # 20261125
 			if ($r=db_fetch_array(db_select($qtxt,__FILE__ . " linje " . __LINE__))) {
 				$qtxt = "select id from variant_varer where vare_id = '$variantVareId[$y]' and variant_type ='$r[id]'";
 				$r=db_fetch_array(db_select($qtxt,__FILE__ . " linje " . __LINE__));
@@ -585,7 +607,7 @@ if ($db == 'pos_85') echo "lagerreguler($variantVareId[$y],$stock[$s],0,0,".date
 	for($s=0;$s<count($vare_id);$s++) {
 		if (!in_array($vare_id[$s],$variantVareId) && $newstock[$s]) {
 			lagerreguler($vare_id[$s],$newstock[$s],0,0,date("Y-m-d"),'0');
-			echo __line__." Sætter $varenr[$s] til $newstock[$s] stk<br>";
+			echo "Sætter $itemNo[$s] til $newstock[$s] stk<br>"; # 20261125
 		}
 	}
 	echo $showtxt;
