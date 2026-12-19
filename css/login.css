@@ -153,7 +153,7 @@ a.forgotpass:hover
 {
     width:100%;
     border: 1px solid lightgray;
-    background:#fff url('../img/textinputbg.gif') repeat-x;
+    background:#fff; /* no image: img/textinputbg.gif never existed, each login asked for it and got a 404 */
     color: black;
     /* text-indent: 7px; */
     padding: 9px 14px;

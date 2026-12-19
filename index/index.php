@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- index/index.php --- ver 5.1.1 --- 2026-11-14 ---
+// --- index/index.php --- ver 5.1.1 --- 2026-12-09 ---
 //                           LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -49,6 +49,7 @@
 // 20261114 CL/ASR The logo is the dark-gradient logo for light backgrounds from the final logo pack of October 2026 (img/saldi-moerk-logo-lys-baggrund.svg).
 // 20261114 CL/ASR css/login.css ?cssver=3: the button has the dark gradient of the logo.
 // 20261114 CL/ASR css/login.css ?cssver=4: a light sheen slides across the button from left to right when it is pressed.
+// 20261209 CL/ASR css/login.css ?cssver=5: the text fields no longer ask for img/textinputbg.gif, which never existed (a 404 on every login).
 @session_start();
 
 if (!isset($_SESSION['nonce'])) {
@@ -60,7 +61,7 @@ $nonce = $_SESSION['nonce'];
 header("Content-Security-Policy: script-src 'self' 'nonce-$nonce';");
 
 $regnskab=''; $brugernavn=''; $kode=''; $languageId=''; 
-$css="../css/login.css?cssver=4";
+$css="../css/login.css?cssver=5";
 if(file_exists("../includes/connect.php")){
 	if (filesize("../includes/connect.php") < 10) unlink ("../includes/connect.php"); 
 }
