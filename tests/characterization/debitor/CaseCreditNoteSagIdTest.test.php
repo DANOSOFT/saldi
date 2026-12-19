@@ -11,8 +11,13 @@
 // sag_id and the gate lets the same case open it; without the exception (a user with the Ordre right) the insert is
 // as before, with no sag_id.
 //
+// The case page (sager/sager.php vis_sag) lists the case's orders by datotid, shows the date from it, names them by nr and
+// tilbudnr, and looks for an invoice with the same tilbudnr; so the credit note also gets its creation time and the credited
+// order's nr and tilbudnr, as a copy on the case does.
+//
 // History:
 // 20261219 CL/MMR SST-1132 Created.
+// 20261219 CL/MMR SST-1132 Codex round 1: the credit note also gets datotid and the credited order's nr and tilbudnr; the case page's queries read it.
 
 declare(strict_types=1);
 
@@ -74,15 +79,18 @@ namespace {
             Db::$conn = self::$tenant;
             $src = (string) file_get_contents(self::ORDRE);
 
-            // The credit note's insert: from the header line of the block that inserts it to its db_modify().
+            // The credit note's insert: from the case columns of the block that inserts it to its db_modify().
             $block = strpos($src, '# Opretter ny ordre fra konto id');
             self::assertNotFalse($block, 'the page still has the block that inserts a credit note');
-            $from = strpos($src, '$qtxt = "INSERT INTO ordrer (";', $block);
+            $from = strpos($src, '$caseColumns = $caseValues = \'\';', $block);
             $call = 'db_modify($qtxt, __FILE__ . " linje " . __LINE__);';
             $to = strpos($src, $call, (int) $from);
             self::assertNotFalse($from, 'the insert starts in that block');
             self::assertNotFalse($to, 'the insert ends with its db_modify()');
             $insert = substr($src, (int) $from, (int) $to + strlen($call) - (int) $from);
+            if (!function_exists('ifset')) {
+                require_once __DIR__ . '/../../../includes/std_func.php'; // ifset(), as the page has it
+            }
             self::$insert = eval('namespace SST1132Fixture; return function (array $vars): void { extract($vars); ' . $insert . ' };');
 
             // The case gate, as the page defines it.
@@ -99,13 +107,23 @@ namespace {
             Db::$writes = [];
         }
 
+        /** An invoiced order on the case, with the case's numbers ($tilbudnr, $nr; null: none); its id. */
+        private static function invoiced(?int $tilbudnr, ?int $nr): int
+        {
+            return (int) self::one(
+                "INSERT INTO ordrer (ordrenr, konto_id, kontonr, firmanavn, art, status, ordredate, sag_id, tilbudnr, nr, datotid)"
+                . " VALUES ($1, 1, '91132', 'Opdigtet Kunde ApS', 'DO', 3, '2026-12-01', $2, $3, $4, '1764590400') RETURNING id",
+                [random_int(7000000, 7999999), self::CASE_ID, $tilbudnr, $nr]
+            )['id'];
+        }
+
         /**
-         * Runs the page's insert of a credit note for order number $ordrenr, the way Kredit reaches it: art DK,
-         * status 0, the header from the case's customer card.
+         * Runs the page's insert of a credit note of order $credited for order number $ordrenr, the way Kredit
+         * reaches it: art DK, status 0, kred_ord_id the credited order, the header from the case's customer card.
          *
          * @return array<string, mixed> the stored credit note.
          */
-        private static function credit(int $ordrenr, bool $throughTheCase): array
+        private static function credit(int $ordrenr, bool $throughTheCase, int $credited = 0): array
         {
             $vars = [
                 'ordrenr' => $ordrenr, 'konto_id' => 1, 'kontonr' => '91132', 'kundeordnr' => '', 'firmanavn' => 'Opdigtet Kunde ApS',
@@ -119,18 +137,24 @@ namespace {
                 // debitor/ordre.php: $sst967_inherit_header = $sag_workflow_case_id && (Kopi || Kred)
                 'sag_workflow_case_id' => $throughTheCase ? self::CASE_ID : 0,
                 'sst967_inherit_header' => $throughTheCase,
+                'kred_ord_id' => $credited,
             ];
             (self::$insert)($vars);
-            $row = self::one("SELECT id, sag_id, art FROM ordrer WHERE ordrenr = $1 AND art = 'DK'", [$ordrenr]);
+            $row = self::one("SELECT id, sag_id, art, tilbudnr, nr, datotid FROM ordrer WHERE ordrenr = $1 AND art = 'DK'", [$ordrenr]);
             self::assertNotNull($row, 'the credit note is stored');
             return $row;
         }
 
         public function test_a_credit_note_made_through_the_case_gets_the_case_and_the_same_case_opens_it(): void
         {
-            $note = $this->credit(random_int(8000000, 8999999), true);
+            $invoice = self::invoiced(21, 3);
+            $before = time();
+            $note = $this->credit(random_int(8000000, 8999999), true, $invoice);
 
             $this->assertSame((string) self::CASE_ID, (string) $note['sag_id'], 'the credit note stands on the case');
+            $this->assertSame(['21', '3'], [(string) $note['tilbudnr'], (string) $note['nr']], "the credited order's numbers, as a copy on the case gets");
+            $this->assertGreaterThanOrEqual($before, (int) $note['datotid'], 'its creation time, which the case page shows (not 01-01-1970)');
+            $this->assertLessThanOrEqual(time(), (int) $note['datotid']);
             // The next request of the same user: admitted through the case, and the order was not created by that request.
             $GLOBALS['sag_workflow_case_id'] = self::CASE_ID;
             $GLOBALS['sst967_created_order'] = 0;
@@ -139,12 +163,27 @@ namespace {
             $this->assertFalse(\SST1132Fixture\sag_workflow_order_ok((int) $note['id']), 'another case still cannot open it');
         }
 
+        public function test_the_case_page_reads_the_credit_note(): void
+        {
+            foreach ([[21, 3], [null, null]] as [$tilbudnr, $nr]) {
+                $note = $this->credit(random_int(8000000, 8999999), true, self::invoiced($tilbudnr, $nr));
+                $this->assertSame([(string) (int) $tilbudnr, (string) (int) $nr], [(string) $note['tilbudnr'], (string) $note['nr']], 'numbers of a credited order without them are 0, as a copy gets');
+                // sager/sager.php vis_sag: the case's open orders by datotid, then an invoice with the same tilbudnr
+                $listed = self::rows("select id from ordrer where sag_id = '" . self::CASE_ID . "' and status <= '2' and (art = 'DO' or art = 'DK') order by datotid");
+                $this->assertContains((string) $note['id'], array_map('strval', array_column($listed, 'id')), 'the case page lists the credit note');
+                $copy = pg_query(self::$tenant, "select * from ordrer where sag_id='" . self::CASE_ID . "' and status >= '3' and tilbudnr = '" . $note['tilbudnr'] . "'");
+                $this->assertNotFalse($copy, 'the case page\'s look for an invoice with the same tilbudnr runs: ' . pg_last_error(self::$tenant));
+            }
+        }
+
         public function test_a_credit_note_made_with_the_ordre_right_is_inserted_as_before(): void
         {
-            $note = $this->credit(random_int(8000000, 8999999), false);
+            $note = $this->credit(random_int(8000000, 8999999), false, self::invoiced(21, 3));
 
             $this->assertNull($note['sag_id'], 'no case exception: no sag_id, as before');
+            $this->assertSame([null, null, null], [$note['tilbudnr'], $note['nr'], $note['datotid']], 'nor the case numbers or time, as before');
             $this->assertStringNotContainsString('sag_id', Db::$writes[0], 'the insert names the same columns as before');
+            $this->assertStringNotContainsString('datotid', Db::$writes[0]);
         }
     }
 }
