@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- debitor/ordre.php --- ver 5.1.1 --- 2026-12-18 ---
+// --- debitor/ordre.php --- ver 5.1.1 --- 2026-12-19 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -307,6 +307,7 @@
 //                 The DFM credentials are no longer logged to a fixed debug file outside the regnskab.
 //                 The block reads the posted pickup group as an integer and its optional fields with ifset(), and includes dfm_consignment.php from __DIR__.
 // 20261218 CL/MMR Merged master into MB-178.
+// 20261219 CL/MMR SST-1132 Kredit through the case exception (SST-967) gives the credit note the case's sag_id, so it stands on the case and the same user can open it again.
 
 /**
  * Injected by ../includes/online.php, included below:
@@ -2469,13 +2470,18 @@ if (($status < 3 || strstr($b_submit, "Kopi") || strstr($b_submit, "Kred")) && $
 		$qtxt .= "cvrnr, ean, institution, email, mail_fakt, phone, notes, art, ordredate,";
 		$qtxt .= " momssats, status, ref,performed_by, lev_adr, valuta, projekt, sprog, pbs, afd, restordre, ";
 		$qtxt .= "felt_1, felt_2, felt_3, felt_4, felt_5, vis_lev_addr, omvbet";
+		# SST-1132 a credit note taken through the case exception belongs to that case, as an order created from the
+		# case does (SST-967): without it the case gate refuses the credit note the next time it is opened.
+		$qtxt .= $sst967_inherit_header ? ", sag_id" : "";
 		$qtxt .= ") VALUES (";
 		$qtxt .= "'$ordrenr', '$konto_id', '$kontonr', '$kundeordnr', '$firmanavn', '$addr1', '$addr2', '$postnr', ";
 		$qtxt .= "'$bynavn', '$land', '$kontakt', '$lev_firmanavn', '$lev_addr1', '$lev_addr2', '$lev_postnr', ";
 		$qtxt .= "'$lev_bynavn', '$lev_kontakt', '$lev_land', '$lev_email', '" . (int) $betalingsdage . "', '" . db_escape_string((string) $betalingsbet) . "', ";
 		$qtxt .= "'$cvrnr', '$ean', '$institution', '$email', '" . db_escape_string((string) $mail_fakt) . "', '" . db_escape_string((string) $phone) . "', '$notes', '" . db_escape_string((string) $art) . "', '$ordredate', ";
 		$qtxt .= "'" . (float) $momssats . "', " . (int) $status . ", '" . db_escape_string((string) $ref) . "','" . db_escape_string((string) $performed_by) . "', '" . db_escape_string((string) $lev_adr) . "', '" . db_escape_string((string) $valuta) . "', '" . db_escape_string((string) $masterprojekt) . "', '" . db_escape_string((string) $formularsprog) . "', '" . db_escape_string((string) $pbs) . "', '$afd', ";
-		$qtxt .= "'0', '$felt_1', '$felt_2', '$felt_3', '$felt_4', '$felt_5', '$vis_lev_addr', '$nyOmvbet')";
+		$qtxt .= "'0', '$felt_1', '$felt_2', '$felt_3', '$felt_4', '$felt_5', '$vis_lev_addr', '$nyOmvbet'";
+		$qtxt .= $sst967_inherit_header ? ", '" . (int) $sag_workflow_case_id . "'" : "";
+		$qtxt .= ")";
 		db_modify($qtxt, __FILE__ . " linje " . __LINE__);
 
 		# Porto vare system
