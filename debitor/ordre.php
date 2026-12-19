@@ -309,6 +309,7 @@
 // 20261218 CL/MMR Merged master into MB-178.
 // 20261219 CL/MMR SST-1132 Kredit through the case exception (SST-967) gives the credit note the case's sag_id, so it stands on the case and the same user can open it again.
 //                 It also gets its creation time (datotid) and the credited order's nr and tilbudnr, as a copy on the case does, so the case page dates and names it (Codex round 1).
+//                 The credited order's tilbudnr is kept whole («81-04» on an upgraded regnskab, where the column is text) (Codex round 2).
 
 /**
  * Injected by ../includes/online.php, included below:
@@ -2470,8 +2471,10 @@ if (($status < 3 || strstr($b_submit, "Kopi") || strstr($b_submit, "Kred")) && $
 		$caseColumns = $caseValues = '';
 		if ($sst967_inherit_header) {
 			$caseSource = $kred_ord_id ? db_fetch_array(db_select("select tilbudnr, nr from ordrer where id = '" . (int)$kred_ord_id . "'", __FILE__ . " linje " . __LINE__)) : false;
+			# tilbudnr is text on an upgraded regnskab (opret_ordre() makes «81-04»), so it is kept whole; none gives 0, as on a copy
+			$caseTilbudnr = trim((string) ifset($caseSource, 'tilbudnr', ''));
 			$caseColumns = ", sag_id, tilbudnr, nr, datotid";
-			$caseValues = ", '" . (int) $sag_workflow_case_id . "', '" . (int) ifset($caseSource, 'tilbudnr', 0) . "', '" . (int) ifset($caseSource, 'nr', 0) . "', '" . date('U') . "'";
+			$caseValues = ", '" . (int) $sag_workflow_case_id . "', '" . ($caseTilbudnr !== '' ? db_escape_string($caseTilbudnr) : '0') . "', '" . (int) ifset($caseSource, 'nr', 0) . "', '" . date('U') . "'";
 		}
 		$qtxt = "INSERT INTO ordrer (";
 		$qtxt .= "ordrenr, konto_id, kontonr, kundeordnr, firmanavn, addr1, addr2, postnr, ";
