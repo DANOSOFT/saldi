@@ -171,6 +171,7 @@ namespace {
 	 * 20261214 CL/MMR The read-only temp folder part runs only where chmod 0555 makes the folder unwritable; root in the CI container still writes there (SST-1080).
 	 * 20261219 CL/MMR No pool rename replaces another file, and a file's own .desc goes along; Ret filnavn onto a taken name changes nothing and says so (SST-1086).
 	 *                 The one-line stubs with several statements are split, one statement per line (php-statements guardrail from master).
+	 *                 A move onto a taken name is silent, a move into a missing folder shows its warning (SST-1086).
 	 */
 	final class bilagFileHandling extends TestCase
 	{
@@ -1110,6 +1111,33 @@ namespace {
 			State::$refuseMove = null;
 			$this->assertTrue(\BilagFileHandlingFixture\bilagPoolMove($pool, 'b.pdf', 'c.pdf'), 'b.pdf has no own .desc (a.desc is a.*), so it moves alone');
 			$this->assertSame(array('a.desc', 'c.pdf'), $this->poolEntries());
+		}
+
+		/**
+		 * SST-1086: a move onto a taken name is answered silently (another request was first), but any other failure of
+		 * link(), such as a folder that does not exist, still shows its warning (the real helper, not the fixture copy).
+		 */
+		public function testAMoveIsSilentOnlyAboutATakenName(): void
+		{
+			$warnings = array();
+			set_error_handler(function (int $errno, string $message) use (&$warnings): bool {
+				$warnings[] = $message;
+				return true;
+			});
+			try {
+				file_put_contents($this->pool('a.pdf'), 'a');
+				file_put_contents($this->pool('b.pdf'), 'b');
+				$this->assertFalse(bilagPoolMoveEntry($this->pool('a.pdf'), $this->pool('b.pdf')));
+				$this->assertFalse(bilagPoolMoveEntry($this->pool('a.pdf'), $this->pool('missing/c.pdf')));
+				$this->assertTrue(bilagPoolMoveEntry($this->pool('a.pdf'), $this->pool('d.pdf')));
+			} finally {
+				restore_error_handler();
+			}
+			$this->assertSame(array('b.pdf', 'd.pdf'), $this->poolEntries());
+			$this->assertSame('b', file_get_contents($this->pool('b.pdf')));
+			$this->assertSame('a', file_get_contents($this->pool('d.pdf')));
+			$this->assertCount(1, $warnings, 'only the missing folder gives a warning');
+			$this->assertStringContainsString('No such file or directory', $warnings[0]);
 		}
 
 		/** @return array<string, array{array<string, string>}> */

@@ -40,6 +40,7 @@
 //                 A temp folder that cannot be written is left as it is and gets no copy (no unlink warning).
 // 20261219 CL/MMR SST-1086 Every pool rename (Ret filnavn, the space rule, æøå ( ) ?, a name without extension) goes through bilagPoolMove(): it never replaces another entry, refuses a new base name whose .desc exists, and takes the file's own .desc along.
 //                 A .desc that another file shares stays; a .desc that cannot be moved moves the file back, and a file that cannot be moved back is reported (bilagPoolMoveErrors()), nothing is deleted.
+//                 bilagPoolMoveEntry() answers only a taken name or missing hard-link support silently; any other warning of link() is shown, and rename() is the fallback only without hard links.
 
 /**
  * A voucher file name as a folder holds it: a bare name, never a path.
@@ -283,6 +284,7 @@ function bilagPoolMove($poolDir, $name, $newName) {
  * Moves one folder entry to a name that is free, without ever replacing what has that name: a hard link and then the
  * old name removed (link() fails when the name is taken), or, where the file system has no hard links, a rename after
  * checking that the name is free.
+ * Only a taken name and missing hard-link support are answered silently; any other failure shows its warning.
  *
  * @param string $from The entry's path.
  * @param string $to The new path.
@@ -290,22 +292,32 @@ function bilagPoolMove($poolDir, $name, $newName) {
  */
 function bilagPoolMoveEntry($from, $to) {
 	if (bilagPoolEntryExists($to) || is_link($from) || !is_file($from)) return false;
-	// A name taken in the meantime is an expected outcome, answered by the return value, not a PHP warning.
-	set_error_handler(function () {
-		return true;
+	// link() warns when the name is taken (another request was first) or the file system has no hard links; those two
+	// are answered by the return value, every other warning goes on to the handler that was there before (or PHP's).
+	$noHardLinks = false;
+	$previous = null;
+	$previous = set_error_handler(function ($errno, $message, $file = '', $line = 0) use (&$noHardLinks, &$previous) {
+		if (stripos($message, 'File exists') !== false) return true;
+		if (preg_match('/Operation not (permitted|supported)|Function not implemented|Invalid cross-device link/i', $message)) {
+			$noHardLinks = true;
+			return true;
+		}
+		return is_callable($previous) ? (bool) call_user_func($previous, $errno, $message, $file, $line) : false;
 	});
 	try {
-		if (link($from, $to)) {
-			if (unlink($from)) return true;
-			unlink($to);
-			return false;
-		}
-		clearstatcache();
-		if (bilagPoolEntryExists($to)) return false;
-		return rename($from, $to);
+		$linked = link($from, $to);
 	} finally {
 		restore_error_handler();
 	}
+	if ($linked) {
+		if (unlink($from)) return true;
+		unlink($to);
+		return false;
+	}
+	if (!$noHardLinks) return false;
+	clearstatcache();
+	if (bilagPoolEntryExists($to)) return false;
+	return rename($from, $to);
 }
 
 /**
