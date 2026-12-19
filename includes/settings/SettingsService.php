@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// ---- includes/settings/SettingsService.php --- ver 5.1.1 --- 2026.11.20 ---
+// ---- includes/settings/SettingsService.php --- ver 5.1.1 --- 2026.12.17 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -44,10 +44,14 @@
 // 20261119 CL/ASR An empty straksbogfør box (DIV/3 box5 '', NULL or no row) splits into two empty parts, so switching on only sales stores 'on;' and not a lone 'on' that every reader takes as purchases on too.
 // 20261119 CL/ASR A save of one part of a composite ('join') reads the stored row again with a row lock (lockForSave(), select ... for update) and merges its part into that, so a save of the other part at the same time no longer puts it back to what this request read when it started (p1-settings-posting-F1).
 // 20261120 CL/ASR A stored value without a row is created under a named lock for that row (PostgreSQL pg_advisory_lock before the save's transaction, or pg_advisory_xact_lock inside it; MySQL and MariaDB GET_LOCK through saldiNamedLockWait()), which the save that creates the row holds until it has committed (lockCreationBeforeSave(), lockForSave(), releaseLocks()), so two first saves at the same time create one row and both parts are kept ('on;on', not ';on' and 'on;' in two rows) (p1-settings-posting-F1r3). A setting of its own in a grupper row (DIV/3 box4 Hurtigfakturering, box9 negative stock) whose row the request did not find is saved the same way, so its first save at the same time as a save of Omgående bogføring writes into the row the other save created and inserts no second DIV/3 row (fix round 7, review round 1). The lock of a row the request read as missing is taken before the transaction begins, so the transaction sees the other save's row also under repeatable read, and a save that waits for it holds no row lock. A locked read or a named lock that fails is reported by lockForSave() and lockFailed(), no composite or grupper setting is written until releaseLocks() and saveRaw() rolls back its own transaction, so a failed read on MySQL or MariaDB, where the transaction goes on, is never taken for a missing row and a second row inserted.
+// 20261217 CL/MMR SST-1102 A ledger opened from the admin list of ledgers (revisor/administrator, includes/online.php) has user id -1 (AUDITOR_USER_ID). Its personal settings (Personlige indstillinger, such as Vis bankstatus i kassekladden) are now stored and read under that id, as the USET row and the text size already are, instead of being dropped without a word.
 include_once(__DIR__ . '/../../systemdata/settingsRegistry.php');
 
 class SettingsService
 {
+	/** The user id of a ledger opened from the admin list of ledgers (revisor/administrator, includes/online.php). */
+	const AUDITOR_USER_ID = -1;
+
 	/** @var array<string, array<string, mixed>|false> grupper rows, keyed "art|kodenr" */
 	private static $grupper = array();
 	/** @var array<string, array<int, array<string, mixed>>> settings rows, keyed "var_grp|var_name" */
@@ -775,7 +779,7 @@ class SettingsService
 		}
 		$scope = isset($def['scope']) ? $def['scope'] : 'company';
 		$scopeId = self::scopeId($def, $scopeId);
-		if ($scope === 'user' && (int) $scopeId <= 0) {
+		if ($scope === 'user' && !self::userScopeIdValid($scopeId)) {
 			return false;
 		}
 		if ($scope === 'company') {
@@ -1123,7 +1127,7 @@ class SettingsService
 		}
 		$scope = isset($def['scope']) ? $def['scope'] : 'company';
 		if ($scope === 'user') {
-			return (int) $row['user_id'] === (int) $scopeId && (int) $scopeId > 0;
+			return (int) $row['user_id'] === (int) $scopeId && self::userScopeIdValid($scopeId);
 		}
 		if ($scope === 'pos') {
 			return (int) $row['pos_id'] === (int) $scopeId;
@@ -1165,6 +1169,18 @@ class SettingsService
 	private static function formLanguageName($langId): string
 	{
 		return function_exists('settings_form_language_name') ? settings_form_language_name((int) $langId) : 'Dansk';
+	}
+
+	/**
+	 * Whether a user-scoped setting can be stored for this user id: a user of the ledger (id > 0) or a login from the
+	 * admin list of ledgers (AUDITOR_USER_ID, SST-1102). 0 and an empty id (no user, such as a Mit Salg session) store nothing.
+	 *
+	 * @param mixed $scopeId
+	 */
+	private static function userScopeIdValid($scopeId): bool
+	{
+		$id = (int) $scopeId;
+		return $id > 0 || $id === self::AUDITOR_USER_ID;
 	}
 
 	/**
