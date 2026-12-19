@@ -2,12 +2,14 @@
 // 20261210 CL/MMR SST-1045: The confirmation goes out only for a booking this visitor's session made through Mit salg, while Mit salg has the booking's customer signed in at this regnskab, as updateBooking in api.php asks; any other id is answered 403 before the booking is read.
 //                 It goes to the booking's customer, not to a customer the request names.
 // 20261218 CDX/ASR Require the requested tenant to have booking enabled before public booking access.
+// 20261219 CDX/ASR Complete confirmation for an owned, bound and invoiced booking after its licence ends.
     $header = "nix";
     $bg = "nix";
     include(__DIR__ . "/../includes/connect.php");
     include(__DIR__ . "/../includes/std_func.php");
     include_once(__DIR__ . "/../includes/publicTenantDb.php");
     include_once(__DIR__ . "/../includes/bookingAccess.php");
+    include_once(__DIR__ . "/../includes/bookingPaymentCompletion.php");
     include_once(__DIR__ . "/shopLookup.php"); // mySaleBookingAccess(); it loads includes/stdFunc/rentalBookingCustomer.php
 
     $data = json_decode(file_get_contents('php://input'), true);
@@ -15,10 +17,17 @@
     $endDate = $data['end_date'];
     $price = $data['price'];
     $db = public_tenant_db($data['db'] ?? '');
-    require_booking_access(booking_enabled_for_database($db), true);
+    $bookingEnabled = booking_enabled_for_database($db);
+    if (!$bookingEnabled) {
+        $bookingCompletionIds = booking_completion_session_ids($db, true, $data['booking_id'] ?? 0);
+        require_booking_access((bool)$bookingCompletionIds, true);
+    }
     $bookingId = (int)($data['booking_id'] ?? 0);
 
     $connection = db_connect($sqhost, $squser, $sqpass, $db);
+    if (!$bookingEnabled) {
+        require_booking_access(booking_completion_bound($db, $bookingCompletionIds, true, null, true), true);
+    }
     // Only a booking this visitor's session made through Mit salg, while Mit salg has the booking's customer signed in at
     // this regnskab, as updateBooking in api.php asks (mySaleBookingAccess()).
     $access = mySaleBookingAccess(rental_booking_session_read(), session_id(), ifset($data, "booking_id", 0), $db, 'rental_booking_cust_id');

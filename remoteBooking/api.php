@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- remoteBooking/api.php --- ver 5.1.1 --- 2026-12-18 ---
+// --- remoteBooking/api.php --- ver 5.1.1 --- 2026-12-19 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -58,6 +58,7 @@
 //                 The loop used strtotime() on rentalclosed.day, a unix time, so no closed day was ever counted.
 //
 // 20261218 CDX/ASR Require the requested tenant to have booking enabled before public booking access.
+// 20261219 CDX/ASR Let only this session finish an already-bound payment after booking is disabled.
 
 
 $header = "nix";
@@ -66,15 +67,27 @@ include(__DIR__ . "/../includes/connect.php");
 include(__DIR__ . "/../includes/std_func.php");
 include_once(__DIR__ . "/../includes/publicTenantDb.php");
 include_once(__DIR__ . "/../includes/bookingAccess.php");
+include_once(__DIR__ . "/../includes/bookingPaymentCompletion.php");
 include_once(__DIR__ . "/../includes/stdFunc/rentalPeriodTaken.php");
 include_once(__DIR__ . "/../includes/stdFunc/rentalClosedDays.php");
 include_once(__DIR__ . "/../includes/stdFunc/rentalBookingCustomer.php");
 include_once(__DIR__ . "/../includes/vibrantPayment.php");
 $db = public_tenant_db(ifset($_GET, "id", ""));
-require_booking_access(booking_enabled_for_database($db), true);
+$bookingEnabled = booking_enabled_for_database($db);
+if (!$bookingEnabled) {
+    // The API has independent action branches: no additional action may accompany this exception.
+    require_booking_access(isset($_GET['updateBooking']) && !array_diff(array_keys($_GET), array('updateBooking', 'id')), true);
+    $bookingCompletionData = json_decode(file_get_contents('php://input'), true);
+    require_booking_access(($bookingCompletionData['status'] ?? null) === 'approved', true);
+    $bookingCompletionIds = booking_completion_session_ids($db, false, $bookingCompletionData['id'] ?? 0);
+    require_booking_access((bool)$bookingCompletionIds, true);
+}
 include(__DIR__ . "/../includes/ordrefunc.php");
 
 $connection = db_connect($sqhost, $squser, $sqpass, $db);
+if (!$bookingEnabled) {
+    require_booking_access(booking_completion_bound($db, $bookingCompletionIds, false), true);
+}
 $query = db_select("SELECT box1, box2, box3, box4, kodenr FROM grupper WHERE art = 'RA'", __FILE__ . " linje " . __LINE__);
 $currentYear = date('Y');
 $currentMonth = date('m');
@@ -441,7 +454,7 @@ function fakturer_ordre($saldi_id,$udskriv_til,$pos_betaling) {
 }
 
 if(isset($_GET["updateBooking"])){
-    $data = json_decode(file_get_contents("php://input"), true);
+    $data = $bookingCompletionData ?? json_decode(file_get_contents("php://input"), true);
     if (!is_array($data)) $data = array();
     $rawStatus = ifset($data, "status", "");
     $status = is_scalar($rawStatus) ? (string)$rawStatus : ""; // read as update_booking_payment() reads it, so true is not "approved"

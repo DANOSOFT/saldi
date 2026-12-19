@@ -49,9 +49,11 @@
 // 20261105 CL/LH The booking page remoteBooking/index.php runs too, a visitor's sessions can live on between requests in a directory ("store:"), and the output has the session cookie the browser keeps (RemoteBookingCustomerTest: a browser without a cookie).
 // 20261116 CL/ASR Documents that updateBooking and Mit salg's createBooking read the session too (RemoteBookingRejectTest, BookingOrderVatTest).
 // 20261210 CL/MMR SST-1045 The payment link and confirmation mail scripts of both pages run too (PublicBookingLinkMailTest).
+// 20261219 CDX/ASR Include the provider-status polling endpoints for licence-expiry completion regressions.
 
 $chartestScripts = [
     'remoteBooking/api.php', 'mysale/api.php', 'remoteBooking/index.php',
+    'remoteBooking/vibrantPaymentIntent.php', 'mysale/vibrantPaymentIntent.php',
     'remoteBooking/vibrantPaymentLink.php', 'mysale/vibrantPaymentLink.php', 'remoteBooking/sendMail.php', 'mysale/sendMail.php',
 ];
 if ($argc < 3 || !in_array($argv[1], $chartestScripts, true)) {
