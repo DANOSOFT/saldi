@@ -153,6 +153,8 @@
 // 20261114 CL/ASR Merge of master: this card's stale-save check is master's MB-82 alone (recordHash, debitorkortIncludes/staleSave.php), as the owner decided.
 //                 The testlab's card version is taken out again: account_card_begin_save(), card_version, its card transaction and the Kundetype written before the form.
 //                 The delivery-address save has its own transaction again, and the delete guard (account_has_entries()) stays.
+// 20261116 CL/MMR SD-831 When kommission is used, the drawn card posts to commissionItemSeries.php, which creates the next block of kommission items once the highest saved customer number reaches the last item (e.g. 4999).
+// 20261130 CL/MMR SD-831 Review (PR #1139): the post sends the session's CSRF token (X-CSRF-Token).
 // 20261214 CL/SS SD-910 A customer with contacts and no kontotype gets Erhverv too, so the card shows its contacts, Hjemmeside and EAN-nr.
 // 20261215 CL/SS SD-910 That reload keeps returside, ordre_id and fokus, so Tilbage still goes back to the order.
 
@@ -200,6 +202,16 @@ include_once("../includes/emballage_schema.php");
 include_once(__DIR__ . '/debitorkortIncludes/einvoiceCvrBanner.php');
 include_once(__DIR__ . '/../includes/stdFunc/accountHasEntries.php');
 include_once(__DIR__ . '/debitorkortIncludes/staleSave.php');
+include_once(__DIR__ . '/../includes/commissionItemSeries.php');
+
+// SD-831 The kommission items for new customers are created by debitor/commissionItemSeries.php, posted to once the card is drawn.
+if (commissionItemSeriesEnabled()) {
+	if (empty($_SESSION['csrf_token'])) {
+		$_SESSION['csrf_token'] = bin2hex(random_bytes(32));
+	}
+	$commissionCsrf = json_encode((string)$_SESSION['csrf_token']);
+	print "<script>window.addEventListener('load', function () { if (window.fetch) fetch('commissionItemSeries.php', {method: 'POST', credentials: 'same-origin', headers: {'X-CSRF-Token': $commissionCsrf}}).catch(function () {}); });</script>\n";
+}
 $packagingModuleEnabled = (get_settings_value("packagingModuleEnabled", "items", "off") === "on");
 if ($packagingModuleEnabled) ensure_emballage_schema();
 # >> Date picker scripts 
