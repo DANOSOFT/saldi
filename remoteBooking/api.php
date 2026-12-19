@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- remoteBooking/api.php --- ver 5.1.1 --- 2026-12-17 ---
+// --- remoteBooking/api.php --- ver 5.1.1 --- 2026-12-19 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -76,6 +76,8 @@
 // 20261210 CL/MMR SST-999 createBooking moves the end one day on for every closed day in the period (rental_extend_for_closed_days()), before the stand is checked.
 //                 The loop used strtotime() on rentalclosed.day, a unix time, so no closed day was ever counted.
 // 20261217 CL/MMR SST-913 Review (CodeRabbit, PR #971): createBooking answers an error, and removes the hold and the order it made, when CreateOrder() wrote no item line (opret_ordrelinje() writes none when the item's group has no sales account).
+// 20261219 CL/MMR SST-1122 createBooking takes start_date and end_date only as days written YYYY-MM-DD (rental_booking_day()) and answers 400 otherwise, instead of reading anything strtotime() understands.
+//                 The hold is written with booking_query_quiet(), so a failed write answers a JSON error and leaves no hold, instead of Saldi's error box.
 //
 
 
@@ -86,6 +88,7 @@ include(__DIR__ . "/../includes/std_func.php");
 include_once(__DIR__ . "/../includes/publicTenantDb.php");
 include_once(__DIR__ . "/../includes/stdFunc/rentalPeriodTaken.php");
 include_once(__DIR__ . "/../includes/stdFunc/rentalClosedDays.php");
+include_once(__DIR__ . "/../includes/stdFunc/rentalBookingDate.php");
 include_once(__DIR__ . "/../includes/stdFunc/rentalBookingCustomer.php");
 include_once(__DIR__ . "/../includes/vibrantPayment.php");
 $db = public_tenant_db(ifset($_GET, "id", ""));
@@ -220,9 +223,9 @@ if(isset($_GET["createBooking"])){
         echo json_encode(["error" => "Invalid booking"]);
         exit;
     }
-    // make timestamp to unix timestamp
-    $from = strtotime((string)ifset($data, "start_date", ""));
-    $to = strtotime((string)ifset($data, "end_date", ""));
+    // The first and last day as unix time at local midnight; only a day written YYYY-MM-DD, as the page sends it, is a day
+    $from = rental_booking_day(ifset($data, "start_date", ""));
+    $to = rental_booking_day(ifset($data, "end_date", ""));
     if ($from === false || $to === false || $to < $from) {
         http_response_code(400);
         echo json_encode(["error" => "Invalid booking"]);
@@ -245,9 +248,16 @@ if(isset($_GET["createBooking"])){
         echo json_encode(["error" => "The stand is not free in that period"]);
         exit;
     }
-    db_modify("INSERT INTO rentalperiod (item_id, cust_id, rt_from, rt_to, order_id, expiry_time) VALUES ($data[item_id], $data[cust_id], $from, $to, 0, TO_TIMESTAMP('$expiryTime', 'YYYY-MM-DD HH24:MI:SS'))", __FILE__ . " linje " . __LINE__);
-    $query = db_select("SELECT id FROM rentalperiod WHERE item_id = $data[item_id] AND cust_id = $data[cust_id] AND rt_from = $from AND rt_to = $to", __FILE__ . " linje " . __LINE__);
-    $data["booking_id"] = db_fetch_array($query)["id"];
+    // The hold is written quietly: db_modify() would answer a failed write with Saldi's error box in the page instead of JSON
+    $hold = booking_query_quiet("INSERT INTO rentalperiod (item_id, cust_id, rt_from, rt_to, order_id, expiry_time) VALUES ($data[item_id], $data[cust_id], $from, $to, 0, TO_TIMESTAMP('$expiryTime', 'YYYY-MM-DD HH24:MI:SS')) RETURNING id");
+    $holdRow = $hold ? db_fetch_array($hold) : false;
+    if (!$holdRow) {
+        transaktion('rollback'); // nothing of the hold is kept, and the stand's lock ends
+        http_response_code(500);
+        echo json_encode(["error" => "The booking could not be saved"]);
+        exit;
+    }
+    $data["booking_id"] = (int)$holdRow["id"];
     // updateBooking approves or rejects only a booking this session made: without the record in the session there is no hold.
     if (!rental_booking_note_in_session($db, $data["booking_id"])) {
         transaktion('rollback');
@@ -265,7 +275,7 @@ if(isset($_GET["createBooking"])){
     $data["toDate"] = date("Y-m-d", $to);
     if (CreateOrder($data) === false) {
         // no item line, so the order could neither be paid nor invoiced: the hold (no order, no payment yet) goes again, and the stand is free
-        db_modify("DELETE FROM rentalperiod WHERE id = " . (int)$data["booking_id"] . " AND COALESCE(order_id, 0) = 0 AND COALESCE(payment_id, '') = ''", __FILE__ . " linje " . __LINE__);
+        booking_query_quiet("DELETE FROM rentalperiod WHERE id = " . (int)$data["booking_id"] . " AND COALESCE(order_id, 0) = 0 AND COALESCE(payment_id, '') = ''"); // a failure is logged; the answer stays JSON
         http_response_code(500);
         echo json_encode(["error" => "The booking could not be created"]);
         exit;
