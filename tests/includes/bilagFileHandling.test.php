@@ -169,8 +169,8 @@ namespace {
 	 *                 The temp copy also clears hidden names and is not written when its name cannot be cleared or the folder is a link (SST-1080).
 	 *                 A read-only temp folder: no copy, nothing changed, no PHP warning (checked with a scoped handler, no @) (SST-1080).
 	 * 20261214 CL/MMR The read-only temp folder part runs only where chmod 0555 makes the folder unwritable; root in the CI container still writes there (SST-1080).
- * 20261219 CL/MMR No pool rename replaces another file, and a file's own .desc goes along; Ret filnavn onto another .pdf moves its .desc too (SST-1086).
- *                 The one-line stubs with several statements are split, one statement per line (php-statements guardrail from master).
+	 * 20261219 CL/MMR No pool rename replaces another file, and a file's own .desc goes along; Ret filnavn onto a taken name changes nothing and says so (SST-1086).
+	 *                 The one-line stubs with several statements are split, one statement per line (php-statements guardrail from master).
 	 */
 	final class bilagFileHandling extends TestCase
 	{
