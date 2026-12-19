@@ -51,6 +51,8 @@
 //                 The popup says why under its header: only the start is searched and three characters search the whole name (prefixSearchHint), type at least two characters (shortSearchHint), or type a letter or a digit (letterOrDigitHint).
 // 20261207 CL/MMR SST-1022 Picking an account in the lookup moves the cursor to the next field Tab would reach.
 //                 Before, it landed in the kassekladde's Moms field (tabindex -1). Hidden and disabled fields are skipped too.
+// 20261216 CL/MMR SST-1047 A kreditor search that finds nothing keeps "Opret kreditor" when the panel shows the recent postings.
+//                 The button sits under the postings, only when the lookup is on and a text was searched.
 (function () {
     'use strict'; 
 
@@ -1284,12 +1286,17 @@
 
         if (!results || results.length === 0) {
             if ((currentSearchValueParam !== '' && panelOptions.showAccountLookup) || hasLastPostings) {
-                let noResultHtml = '<div class="account-autocomplete-no-results">' + trans.noResults + createKreditorButton(searchType, currentSearchValueParam) + '</div>';
+                const createButton = createKreditorButton(searchType, currentSearchValueParam);
+                let noResultHtml = '<div class="account-autocomplete-no-results">' + trans.noResults + createButton + '</div>';
                 if (hasLastPostings) {
                     noResultHtml = '<div class="account-autocomplete-results">' +
                         '<table class="account-autocomplete-table">' +
                         renderAccountTableHeader(searchType, trans) +
                         '<tbody>' + renderLastPostingsRows(lastPostings, false, columnCount, searchType) + '</tbody></table></div>';
+                    // SST-1047: a kreditor search the lookup ran keeps "Opret kreditor" under the recent postings
+                    if (createButton !== '' && currentSearchValueParam !== '' && panelOptions.showAccountLookup) {
+                        noResultHtml += '<div class="account-autocomplete-no-results">' + trans.noResults + createButton + '</div>';
+                    }
                 }
 
                 dropdown.innerHTML = '<div class="account-autocomplete-header">' +
