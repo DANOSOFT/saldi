@@ -1,5 +1,5 @@
 <?php
-// ------------- kreditor/modtagelse.php ----- (modul nr 6)------ ver 5.1.1----2026-11-13-------
+// ------------- kreditor/modtagelse.php ----- (modul nr 6)------ ver 5.1.1----2026-12-12-------
 // LICENS
 //
 // Dette program er fri software. Du kan gendistribuere det og / eller
@@ -29,6 +29,7 @@
 //                it states where this receipt and the product card differ.
 // 20261103 CL/ASR QA round 2: gated on Varemodtagelse ($modulnr 10, lager.varemodtagelse) instead of Debitorkonti (6), so Indkøb and Lager open it.
 // 20261113 CDX/NTR Align the file header with the release version and history conventions.
+// 20261212 CL/SZ SD-908 modtag() sets the line's leveret to what has arrived so far, so received goods no longer count as on order.
 @session_start();
 $s_id = session_id();
 
@@ -392,7 +393,9 @@ function modtag($liste_id)
 					}
 				}
 				$leveres = max(0, (float)$r2['leveres'] - $quantity);
-				modtagSkriv("update ordrelinjer set leveres='" . floatval($leveres) . "' where id=$linjeId", __FILE__ . " linje " . __LINE__);
+				// SD-908: leveret is what has arrived on the line so far, the batch_kob sum kreditor/ordre.php writes on save.
+				$leveret = round($receivedBefore + $quantity, 3);
+				modtagSkriv("update ordrelinjer set leveres='" . floatval($leveres) . "', leveret='" . floatval($leveret) . "' where id=$linjeId", __FILE__ . " linje " . __LINE__);
 				$afterBatch = db_fetch_array(db_select("select coalesce(sum(antal),0) as antal from batch_kob where linje_id=$linjeId", __FILE__ . " linje " . __LINE__));
 				$afterStock = db_fetch_array(db_select("select coalesce(sum(beholdning),0) as beholdning from lagerstatus where $stockWhere", __FILE__ . " linje " . __LINE__));
 				if (!$afterBatch || !$afterStock || abs((float)$afterBatch['antal'] - $receivedBefore - $quantity) > 0.0001 || abs((float)$afterStock['beholdning'] - $expectedWarehouseStock) > 0.0001) {
