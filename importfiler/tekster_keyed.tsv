@@ -10098,6 +10098,36 @@ roles.error.stale	Rollen er ændret, siden du åbnede den. Gennemgå den aktuell
 roles.group.crm	CRM	CRM	CRM
 roles.people.title	Brugere & ansatte	Users & employees	Brukere og ansatte
 roles.permission.crm_access	Kunder, sager, aktiviteter og kalender	Customers, cases, activities and calendar	Kunder, saker, aktiviteter og kalender
+saft.import.accounts	Kontoplan	Chart of accounts	Kontoplan
+saft.import.back_to_importer	Tilbage til import	Back to import	Tilbake til import
+saft.import.cancel_button	Annullér	Cancel	Avbryt
+saft.import.confirm_button	Bekræft og importér	Confirm and import	Bekreft og importer
+saft.import.conflicts_heading	Blokerende konflikter (import kan ikke gennemføres)	Blocking conflicts (import cannot proceed)	Blokkerende konflikter (import kan ikke gjennomføres)
+saft.import.created_kladder	Oprettede kassekladder	Created cash journals	Opprettede kassekladder
+saft.import.customers	Debitorer	Customers	Kunder
+saft.import.file_label	Vælg SAF-T XML-fil	Choose SAF-T XML file	Velg SAF-T XML-fil
+saft.import.fiscal_year	Matchet regnskabsår	Matched fiscal year	Matchet regnskapsår
+saft.import.invalid_session	Import-sessionen er udløbet eller ugyldig. Upload SAF-T-filen igen.	The import session has expired or is invalid. Upload the SAF-T file again.	Importøkten er utløpt eller ugyldig. Last opp SAF-T-filen på nytt.
+saft.import.no_postings_note	Intet er bogført i transaktioner. Gennemgå og bogfør de oprettede kassekladder manuelt.	Nothing has been posted to transaktioner. Review and post the created cash journals manually.	Ingenting er bokført i transaktioner. Gå gjennom og bokfør de opprettede kassekladdene manuelt.
+saft.import.opening_balance	Åbningsbalance	Opening balance	Åpningsbalanse
+saft.import.period	Periode	Period	Periode
+saft.import.post_direct	Bogfør direkte	Post directly	Bokfør direkte
+saft.import.preview_heading	Forhåndsvisning af SAF-T import (tørkørsel)	Preview of SAF-T import (dry run)	Forhåndsvisning av SAF-T-import (tørrkjøring)
+saft.import.renumbered_heading	Omnummererede debitorer og kreditorer	Re-numbered customers and suppliers	Omnummererte kunder og leverandører
+saft.import.result_heading	SAF-T import gennemført	SAF-T import completed	SAF-T-import fullført
+saft.import.simulate_direct	Simulér direkte	Simulate directly	Simuler direkte
+saft.import.suppliers	Kreditorer	Suppliers	Leverandører
+saft.import.title	SAF-T import	SAF-T import	SAF-T-import
+saft.import.transactions	Transaktioner	Transactions	Transaksjoner
+saft.import.upload_button	Upload og validér	Upload and validate	Last opp og valider
+saft.import.upload_error	Kunne ikke modtage den uploadede SAF-T-fil. Prøv igen.	Could not receive the uploaded SAF-T file. Please try again.	Kunne ikke motta den opplastede SAF-T-filen. Prøv igjen.
+saft.import.validation_errors_heading	XSD-valideringsfejl	XSD validation errors	XSD-valideringsfeil
+saft.import.vat_note	Kun rapport: Saldi opretter eller ændrer ikke momsgrupper og sætter ikke kontoplan.moms automatisk.	Report only: Saldi does not create or modify VAT groups and does not set kontoplan.moms automatically.	Kun rapport: Saldi oppretter eller endrer ikke mva-grupper og setter ikke kontoplan.moms automatisk.
+saft.import.vat_report_heading	Momsrapport (TaxTable)	VAT mapping report (TaxTable)	Mva-rapport (TaxTable)
+saft.import.vat_status_ambiguous	Flertydig	Ambiguous	Flertydig
+saft.import.vat_status_none	Ingen	None	Ingen
+saft.import.vat_status_unambiguous	Entydig	Unambiguous	Entydig
+saft.import.warnings_heading	Advarsler	Warnings	Advarsler
 settings.employees_location	Ansattes rækkefølge og kontaktoplysninger ligger under Brugere & roller » Brugere & ansatte.	The employees' order and contact details are under Users & roles » Users & employees.	Ansattes rekkefølge og kontaktopplysninger ligger under Brukere & roller » Brukere og ansatte.
 settings.menu.hide	Skjul indstillingsmenu	Hide settings menu	Skjul innstillingsmeny
 settings.menu.show	Vis indstillingsmenu	Show settings menu	Vis innstillingsmeny

@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- finans/importer.php --- ver 5.1.1 -- 2026.11.13 ---
+// --- finans/importer.php --- ver 5.1.1 -- 2026-12-12 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -43,6 +43,8 @@
 // 20260525 CL/PHR - Kolonnevalg gemmes nu også ved Flyt (ikke kun ved Vis)
 // 20260916 SS Declared $permission_key (roles & permissions, phase 3)
 // 20261113 CDX/NTR Align the file header with the release version and history conventions.
+// 20261128 CL/LH Point the SAF-T XML upload form to finans/saftImport.php with a session CSRF token.
+// 20261212 CDX/AST Route SAF-T uploads to the protected preview and confirm flow.
 @session_start();
 $s_id = session_id();
 $css = "../css/standard.css";
@@ -289,15 +291,21 @@ function upload($kladde_id, $bilag)
 	print "<tr><td><br></td></tr>";
 	print "<tr><td>$hrlinje</td></tr>";
 	//SAF-T XML file
+	if (empty($_SESSION['csrf_token'])) {
+		$_SESSION['csrf_token'] = bin2hex(random_bytes(32));
+	}
+	$saftCsrf = htmlspecialchars((string) $_SESSION['csrf_token'], ENT_QUOTES, 'UTF-8');
 	print "<tr><td width=100% align=center><br></td></tr>";
 	print "<tr><td width=100% align=center><b>" . findtekst(2354, $sprog_id) . "</b></td></tr>";
 	print "<tr><td width=100% align=center><br></td></tr>";
-	print "<form enctype=\"multipart/form-data\" action=\"xmlimport.php\" method=\"POST\">";
-	print "<input type=\"hidden\" name=\"MAX_FILE_SIZE\" value=\"10000000\">";
-	print "<input type=\"hidden\" name=\"kladde_id\" value=$kladde_id>";
-	if ($bilag)
-		print "<input type=\"hidden\" name=\"bilag\" value=$bilag>";
-	print "<tr><td width=100% align=center> " . findtekst(586, $sprog_id) . " " . findtekst(1077, $sprog_id) . ": <input class=\"inputbox\" name=\"xml\" type=\"file\" /><br /></td></tr>";
+	print "<form enctype=\"multipart/form-data\" action=\"saftImport.php\" method=\"POST\">";
+	print "<input type=\"hidden\" name=\"csrf_token\" value=\"$saftCsrf\">";
+	print "<input type=\"hidden\" name=\"action\" value=\"upload\">";
+	print "<input type=\"hidden\" name=\"kladde_id\" value=\"" . (int) $kladde_id . "\">";
+	if ($bilag) {
+		print "<input type=\"hidden\" name=\"bilag\" value=\"" . (int) $bilag . "\">";
+	}
+	print "<tr><td width=100% align=center> " . findtekst(586, $sprog_id) . " " . findtekst(1077, $sprog_id) . ": <input class=\"inputbox\" name=\"xml\" type=\"file\" accept=\".xml,application/xml,text/xml\" /><br /></td></tr>";
 	print "<tr><td><br></td></tr>";
 	print "<tr><td align=center><input type=\"submit\" value=\"" . findtekst(1078, $sprog_id) . "\" /></td></tr>";
 	print "<tr><td></form></td></tr>";

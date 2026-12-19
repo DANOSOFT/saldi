@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- finans/kassekladde_includes/openpost_inc.php --- ver 5.0.0 --- 2026.10.12 ---
+// --- finans/kassekladde_includes/openpost_inc.php --- ver 5.1.1 --- 2026-12-12 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -20,7 +20,7 @@
 // but WITHOUT ANY KIND OF CLAIM OR WARRANTY.
 // See GNU General Public License for more details.
 //
-// Copyright (c) 2003-2025 saldi.dk ApS
+// Copyright (c) 2003-2026 Danosoft ApS
 // ----------------------------------------------------------------------
 // 20220823 PHR Moved $offsetAccount lookup to reduce lookups
 // 20221111 PHR More posts can now be aligned in one step
@@ -38,6 +38,8 @@
 //                 They also carry Forfaldsdato and Betalings-id, which kassekladde.php emptied on the way back (CodeRabbit).
 //                 (CodeRabbit) Indsæt only when the ticked posts belong to one account, and the lookup finds the invoices of a line
 //                 with a;b (split into an IN list, without the amount filter, which no single post of a sum matches).
+// 20261129 LH HTML-escape the line description (it can come from an imported SAF-T file).
+// 20261212 CDX/AST Escape imported draft texts in the open-item view.
 
 function openpost($find,$sort,$fokus,$opslag_id,$id,$kladde_id,$bilag,$dato,$beskrivelse,$d_type,$debet,$k_type,$kredit,$faktura,$belob,$momsfri,$afd,$projekt,$ansat,$valuta,$forfaldssato,$betailngs_id,$lobenr){
 # ($find,$sort,$fokus,$opslag_id,$id,$kladde_id,$bilag,$dato,$beskrivelse,$d_type,$debet,$k_type,$kredit,$faktura,$belob,$momsfri,$afd,$projekt,$ansat,$valuta,$forfaldssato,$betailngs_id,$lobenr) {
@@ -127,7 +129,7 @@ print "<center>";
 	print "<td style = 'width:20px'><b><a href='../finans/kassekladde.php?sort=amount".$lnktxt."'>".findtekst('934|Beløb', $sprog_id)."</a></b></td>";
 	print " </tr>\n";
 	print "<tr>";
-	print "<td></td><td>$beskrivelse</td>";
+	print "<td></td><td>".htmlspecialchars((string) $beskrivelse, ENT_QUOTES | ENT_SUBSTITUTE, $GLOBALS['charset'] ?? 'UTF-8')."</td>";
 	print "<td></td><td>$dato</td>";
 	print "<td style = 'text-align:right'><b>$belob</b></td></tr>";
 	print "<tr><td colspan = '5'><hr></td></tr>";
@@ -286,9 +288,9 @@ print "<center>";
 			$oppSum+= $openAamount[$x];
 		}
 		print "<tr bgcolor=\"$linjebg\">";
-		print "<td> $tmp $accountNo[$x]</a></td>";
-		print "<td> $tmp $accountName[$x]</a></td>";
-		print "<td> $tmp $invoiceNo[$x]</a></td>";
+		print "<td> $tmp ".htmlspecialchars((string) $accountNo[$x], ENT_QUOTES | ENT_SUBSTITUTE, $GLOBALS['charset'] ?? 'UTF-8')."</a></td>";
+		print "<td> $tmp ".htmlspecialchars((string) $accountName[$x], ENT_QUOTES | ENT_SUBSTITUTE, $GLOBALS['charset'] ?? 'UTF-8')."</a></td>";
+		print "<td> $tmp ".htmlspecialchars((string) $invoiceNo[$x], ENT_QUOTES | ENT_SUBSTITUTE, $GLOBALS['charset'] ?? 'UTF-8')."</a></td>";
 		print "<td> $tmp ".dkdato($transdate[$x])."</a></td>";
 		print "<td style=\"text-align:right\"> $tmp $newAmount</a></td>";
 		if (isset($openPostId[$x]) && $openPostId[$x]) {

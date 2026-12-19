@@ -1,9 +1,10 @@
 <?php
 // 20261124 CDX/NTR Use shared database compatibility helpers and the operator-panel structure include.
+// 20261129 CL/LH Remove pending unconfirmed SAF-T uploads on logout and sweep expired SAF-T upload files.
 @session_start();
 $s_id=session_id();
 
-// -----------index/logud.php------ ver 5.1.1 --- 2026-11-13 -------------
+// -----------index/logud.php------ ver 5.1.1 --- 2026-12-12 -------------
 //                           LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -33,6 +34,8 @@ $s_id=session_id();
 // 20261104 CL/ASR The session's unconfirmed restore uploads (admin/restore.php) are removed at logout, and expired ones of any session (includes/restorePending.php).
 // 20261109 CL/ASR Staff leaving an account return to the operator panel only when it is ready (operator_panel_ready(): PostgreSQL master, panel tables created); otherwise to the account list (review #785).
 // 20261113 CDX/NTR Align the file header with the release version and history conventions.
+// 20261129 CL/LH Remove pending unconfirmed SAF-T uploads on logout and sweep expired SAF-T upload files.
+// 20261212 CDX/AST Clear pending SAF-T uploads on logout.
 
 $title="logud";
 $css = "";
@@ -53,6 +56,9 @@ include("../includes/connect.php");
 $r=db_fetch_array(db_select("select * from online where session_id = '$s_id'",__FILE__ . " linje " . __LINE__));
 if (isset($r['revisor'])) {
 	if ($db && $db!=$sqdb) {
+		include_once(__DIR__ . "/../includes/saftImport/SaftPendingUploads.php");
+		saft_pending_drop_session();
+		saft_pending_sweep();
 		db_modify("update online set db='$sqdb' where session_id = '$s_id'",__FILE__ . " linje " . __LINE__);
 		// 20261025 CL/ASR Saldi staff (admin flag 'on') return to the operator panel; everyone else to the account list as before.
 		// 20261109 CL/ASR Only when the panel is ready (not on a MySQL/MariaDB master, not before the schema step has run).
@@ -72,6 +78,10 @@ if (function_exists('nav_forget')) {
 include_once("../includes/restorePending.php");
 restore_pending_drop_session();
 restore_pending_sweep();
+// Pending SAF-T XML uploads also hold full accounting data and must not outlive the session.
+include_once(__DIR__ . "/../includes/saftImport/SaftPendingUploads.php");
+saft_pending_drop_session();
+saft_pending_sweep();
 session_unset();
 session_destroy();
 if(isset($_COOKIE["saldi_std"])) {

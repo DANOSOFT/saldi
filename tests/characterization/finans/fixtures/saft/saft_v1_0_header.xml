@@ -1,0 +1,66 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<AuditFile xmlns="urn:StandardAuditFile-Taxation-Financial:DK" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
+	<Header>
+		<AuditFileVersion>1.0</AuditFileVersion>
+		<AuditFileCountry>DK</AuditFileCountry>
+		<AuditFileRegion>DK-84</AuditFileRegion>
+		<AuditFileDateCreated>2025-01-01</AuditFileDateCreated>
+		<SoftwareCompanyName>Erhversstyrelsen</SoftwareCompanyName>
+		<SoftwareID>ERST Test</SoftwareID>
+		<SoftwareVersion>6.7</SoftwareVersion>
+		<Company>
+			<RegistrationNumber>10150817</RegistrationNumber>
+			<Name>Erhversstyrelsen</Name>
+			<Address>
+				<StreetName>Langelinie Allé</StreetName>
+				<Number>17</Number>
+				<Building>Dahlerups Pakhus</Building>
+				<City>København Ø</City>
+				<PostalCode>2100</PostalCode>
+				<Region>DK-84</Region>
+				<Country>DK</Country>
+			</Address>
+			<Contact>
+				<ContactPerson>
+					<Title>Hr.</Title>
+					<FirstName>Hans</FirstName>
+					<Initials>HH</Initials>
+					<LastName>Hansen</LastName>
+					<OtherTitles>Afdelingsleder</OtherTitles>
+				</ContactPerson>
+				<Telephone>35291000</Telephone>
+				<Fax>Nej</Fax>
+				<Email>digitalbogfoering@erst.dk</Email>
+				<MobilePhone>35291000</MobilePhone>
+			</Contact>
+			<TaxRegistration>
+				<TaxRegistrationNumber>DK10150817</TaxRegistrationNumber>
+				<TaxType>VAT</TaxType>
+				<TaxAuthority>Skattestyrelsen</TaxAuthority>
+				<Country>DK</Country>
+			</TaxRegistration>
+			<BankAccount>
+				<IBANNumber>DK7602164069173195</IBANNumber>
+				<BIC>1234</BIC>
+				<CurrencyCode>EUR</CurrencyCode>
+				<AccountID>58200</AccountID>
+			</BankAccount>
+			<BankAccount>
+				<BankAccountNumber>1234567891011</BankAccountNumber>
+				<SortCode>1234</SortCode>
+				<CurrencyCode>DKK</CurrencyCode>
+				<AccountID>58201</AccountID>
+			</BankAccount>
+		</Company>
+		<DefaultCurrencyCode>DKK</DefaultCurrencyCode>
+		<SelectionCriteria>
+			<CompanyEntity>Team ABIR</CompanyEntity>
+			<SelectionStartDate>2026-01-01</SelectionStartDate>
+			<SelectionEndDate>2026-12-31</SelectionEndDate>
+		</SelectionCriteria>
+		<HeaderComment>Kontakt os for hjælp</HeaderComment>
+		<TaxAccountingBasis>Regnskabsdata</TaxAccountingBasis>
+		<TaxEntity>DFV</TaxEntity>
+		<UserID>J15L12U14</UserID>
+	</Header>
+</AuditFile>	

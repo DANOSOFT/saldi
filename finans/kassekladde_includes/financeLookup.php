@@ -1,4 +1,5 @@
 <?php
+// 20261212 CDX/AST Escape descriptions of imported accounts.
 if (!function_exists('financeLookup')) {
 function financeLookup($find,$sort,$fokus,$opslag_id,$id,$kladde_id,$bilag,$dato,$beskrivelse,$d_type,$debet,$k_type,$kredit,$faktura,$belob,$momsfri,$afd,$projekt,$ansat,$valuta,$forfaldsdato,$betal_id,$lobenr) {
 
@@ -118,10 +119,10 @@ function financeLookup($find,$sort,$fokus,$opslag_id,$id,$kladde_id,$bilag,$dato
 			if ((strstr($fokus,"kred"))||(strstr($fokus,"k_ty"))) {
 			$href="<a href='kassekladde.php?x=$x&fokus=$fokus&kladde_id=$kladde_id&id=$id&bilag=$bilag&dato=$dato&beskrivelse=$beskrivelse&d_type=$d_type&debet=$debet&k_type=$k_type&kredit=$kontonr[$y]&faktura=$faktura&belob=$belob&momsfri=$momsfri&afd=$afd&projekt=$projekt&ansat=$ansat&valuta=$valuta&lobenr=$lobenr' accesskey=$genvej[$y]>";
 			}
-			if ($kontotype[$y]=='H') print "<td colspan=\"5\"><b>$kontobeskrivelse[$y]</font></b></td>\n";
+			if ($kontotype[$y]=='H') print "<td colspan=\"5\"><b>".htmlspecialchars((string) $kontobeskrivelse[$y], ENT_QUOTES | ENT_SUBSTITUTE, $GLOBALS['charset'] ?? 'UTF-8')."</font></b></td>\n";
 			else {
 				print "<td><span title='".findtekst(1551, $sprog_id)."'>$href $kontonr[$y]</font></a><span></td>\n";
-				print "<td><span title='".findtekst(1551, $sprog_id)."'>$href $kontobeskrivelse[$y]</font></a><span></td>\n";
+				print "<td><span title='".findtekst(1551, $sprog_id)."'>$href ".htmlspecialchars((string) $kontobeskrivelse[$y], ENT_QUOTES | ENT_SUBSTITUTE, $GLOBALS['charset'] ?? 'UTF-8')."</font></a><span></td>\n";
 				print "<td align=\"center\"><span title='$spantekst'>$momskode[$y]</font></span></td>\n";
 				print "<td align=\"center\"><span title='".findtekst(1551, $sprog_id)."'>$href $genvej[$y]</font></a><span></td>\n";
 				print "<td align=\"right\">".dkdecimal($saldo[$y],2)."</font></td>\n";

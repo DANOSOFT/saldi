@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- finans/kassekladde.php --- ver 5.1.1 --- 2026-12-10 ---
+// --- finans/kassekladde.php --- ver 5.1.1 --- 2026-12-12 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -285,7 +285,7 @@
 // 20261207 CL/MMR SST-1022 accountAutocomplete.js?v= bumped: picking an account in the lookup skips Moms and moves to the field Tab would reach.
 // 20261210 CL/LH The print view does not save a sort (kksort/kkdir) its URL carries, and prints a note "0" in its header (Codex on the PR #1243 merge).
 //                The print header escapes the note with htmlspecialchars() (a LATIN9 € no longer prints as ¤); a rejected amount leaves the balance line off the paper.
-
+// 20261212 CDX/AST HTML-escape account tooltips, ompost destination picker kladdenote, and new-row description.
 
 require_once __DIR__ . '/kassekladde_includes/journalHistory.php';
 require_once __DIR__ . '/kassekladde_includes/invoiceReuse.php';
@@ -2415,7 +2415,7 @@ $columns = array(
 		},
 		// Add custom render function to include title
 		'render' => function($value, $row, $column) use ($regnaar, $kladde_id) {
-			global $regnaar;
+			global $regnaar, $charset;
 			$account = (string) $row['debet'];
 			$accountSql = db_escape_string($account);
 			$accountTypeSql = db_escape_string((string) $row['d_type']);
@@ -2440,9 +2440,9 @@ $columns = array(
 			$cardUrl = kk_account_card_link($row['d_type'], $account, $kladde_id);
 			$shown = $value;
 			if ($cardUrl) {
-				$shown = "<a class='kk-card-link' href='" . htmlspecialchars($cardUrl) . "'>$shown</a>";
+				$shown = "<a class='kk-card-link' href='" . htmlspecialchars($cardUrl, ENT_QUOTES | ENT_SUBSTITUTE, $charset) . "'>$shown</a>";
 			}
-			return "<td align='right' title='" . htmlspecialchars($debettext) . "'>$shown</td>";
+			return "<td align='right' title='" . htmlspecialchars((string) $debettext, ENT_QUOTES | ENT_SUBSTITUTE, $charset) . "'>$shown</td>";
 		},
 		"generateSearch" => function ($column, $term) {
 			$field = $column['sqlOverride'] ? $column['sqlOverride'] : $column['field'];
@@ -2512,7 +2512,7 @@ $columns = array(
 		},
 		// Add custom render function to include title
 		'render' => function($value, $row, $column) use ($regnaar, $kladde_id) {
-			global $regnaar;
+			global $regnaar, $charset;
 			$account = (string) $row['kredit'];
 			$accountSql = db_escape_string($account);
 			$accountTypeSql = db_escape_string((string) $row['k_type']);
@@ -2537,9 +2537,9 @@ $columns = array(
 			$cardUrl = kk_account_card_link($row['k_type'], $account, $kladde_id);
 			$shown = $value;
 			if ($cardUrl) {
-				$shown = "<a class='kk-card-link' href='" . htmlspecialchars($cardUrl) . "'>$shown</a>";
+				$shown = "<a class='kk-card-link' href='" . htmlspecialchars($cardUrl, ENT_QUOTES | ENT_SUBSTITUTE, $charset) . "'>$shown</a>";
 			}
-			return "<td align='right' title='" . htmlspecialchars($kredittext) . "'>$shown</td>";
+			return "<td align='right' title='" . htmlspecialchars((string) $kredittext, ENT_QUOTES | ENT_SUBSTITUTE, $charset) . "'>$shown</td>";
 		},
 		"generateSearch" => function ($column, $term) {
 			$field = $column['sqlOverride'] ? $column['sqlOverride'] : $column['field'];
@@ -3737,10 +3737,12 @@ if ($kladde_id) {
 				if (!$momsfri[$x] && !$stored_kreditvat && ($stored_debetvat === null || $stored_debetvat === '')) {
 					$debetvat[$x] = trim(if_isset($row2['moms'], ''));
 				}
-				if (trim($row2['moms']))
-					$debettext[$x] = $debettext[$x] . "&nbsp;-&nbsp;" . trim($row2['moms']);
-			} else
+				if (trim($row2['moms'])) {
+					$debettext[$x] = $debettext[$x] . " - " . trim($row2['moms']);
+				}
+			} else {
 				$debettext[$x] = '';
+			}
 		}
 		if ((($d_type[$x] == 'D') || ($d_type[$x] == 'K')) && ($debet[$x]) && (!$fejl)) {
 			$query2 = db_select("select firmanavn,betalingsbet,betalingsdage from adresser where kontonr='$debet[$x]' and art = '$d_type[$x]'", __FILE__ . " linje " . __LINE__);
@@ -3757,10 +3759,12 @@ if ($kladde_id) {
 				if (!$momsfri[$x] && !$stored_debetvat && ($stored_kreditvat === null || $stored_kreditvat === '')) {
 					$kreditvat[$x] = trim(if_isset($row2['moms'], ''));
 				}
-				if (trim($row2['moms']))
-					$kredittext[$x] = $kredittext[$x] . "&nbsp;-&nbsp;" . trim($row2['moms']);
-			} else
+				if (trim($row2['moms'])) {
+					$kredittext[$x] = $kredittext[$x] . " - " . trim($row2['moms']);
+				}
+			} else {
 				$kredittext[$x] = '';
+			}
 		}
 		if ((($k_type[$x] == 'D') || ($k_type[$x] == 'K')) && ($kredit[$x]) && (!$fejl)) {
 			$query2 = db_select("select firmanavn,betalingsbet,betalingsdage from adresser where kontonr='$kredit[$x]' and art = '$k_type[$x]'", __FILE__ . " linje " . __LINE__);
@@ -3997,7 +4001,8 @@ if (($bogfort && $bogfort != '-') || $udskriv) {
 			$lastPostingsAttr = sidste_5_forslag_attr($kredit[$y], $k_type[$y], 'D', $charset, $kladde_id, $sprog_id);
 			print "<td><input class='inputbox' type='text' autocomplete='off' style='text-align:right;width:75px;' name='debe$y' $de_fok value =\"$debet[$y]\"$lastPostingsAttr onchange='javascript:docChange = true;'></td>\n";
 		} else {
-			print "<td><input class='inputbox' type='text' autocomplete='off' style='text-align:right;width:75px;' name='debe$y' $de_fok value =\"$debet[$y]\" title='$debettext[$y]' onchange='javascript:docChange = true;'></td>\n";
+			$debetTitle = htmlspecialchars((string) ($debettext[$y] ?? ''), ENT_QUOTES | ENT_SUBSTITUTE, $charset);
+			print "<td><input class='inputbox' type='text' autocomplete='off' style='text-align:right;width:75px;' name='debe$y' $de_fok value =\"$debet[$y]\" title='$debetTitle' onchange='javascript:docChange = true;'></td>\n";
 		}
 		print "<td class='kk-col-vat_d'>" . render_vat_select("dvat$y", if_isset($debetvat[$y], ''), $vat_codes, $charset, lookup_account_vat_code($debet[$y], $d_type[$y], $regnaar, $vat_codes)) . "</td>\n";
 		print "<td><input class='inputbox' type='text' style='text-align:left;width:25px;' name='k_ty$y' $de_fok value =\"$k_type[$y]\" onchange='javascript:docChange = true;'></td>\n";
@@ -4005,7 +4010,8 @@ if (($bogfort && $bogfort != '-') || $udskriv) {
 			$lastPostingsAttr = sidste_5_forslag_attr($debet[$y], $d_type[$y], 'K', $charset, $kladde_id, $sprog_id);
 			print "<td><input class='inputbox' type='text' autocomplete='off' style='text-align:right;width:75px;' name='kred$y' $de_fok value =\"$kredit[$y]\"$lastPostingsAttr onchange='javascript:docChange = true;'></td>\n";
 		} else {
-			print "<td><input class='inputbox' type='text' autocomplete='off' style='text-align:right;width:75px;' name='kred$y' $de_fok value =\"$kredit[$y]\" title= '$kredittext[$y]' onchange='javascript:docChange = true;'></td>\n";
+			$kreditTitle = htmlspecialchars((string) ($kredittext[$y] ?? ''), ENT_QUOTES | ENT_SUBSTITUTE, $charset);
+			print "<td><input class='inputbox' type='text' autocomplete='off' style='text-align:right;width:75px;' name='kred$y' $de_fok value =\"$kredit[$y]\" title= '$kreditTitle' onchange='javascript:docChange = true;'></td>\n";
 		}
 		print "<td class='kk-col-vat_k'>" . render_vat_select("kvat$y", if_isset($kreditvat[$y], ''), $vat_codes, $charset, lookup_account_vat_code($kredit[$y], $k_type[$y], $regnaar, $vat_codes)) . "</td>\n";
 		if (!empty($invoiceReuseHits[$y])) {
@@ -4279,8 +4285,9 @@ if (($bogfort && $bogfort != '-') || $udskriv) {
 		print "<input type='hidden' name='bilfd$x' value='" . htmlspecialchars(usdate($kk_next_date), ENT_QUOTES) . "'></td>\n";
 		print "<td><input class='inputbox' type='text' style='text-align:left;width:85px;'
 		name='dato$x' $de_fok value =\"$dato[$x]\" onchange='javascript:docChange = true;'></td>\n";
+		$beskrivelseNewAttr = htmlspecialchars((string) ($beskrivelse[$x] ?? ''), ENT_QUOTES | ENT_SUBSTITUTE, $charset);
 		print "<td class='kk-besk'><input class='inputbox' type='text' style='text-align:left;width:300px;'
-		name='besk$x' $de_fok value =\"$beskrivelse[$x]\" onchange='javascript:docChange = true;'>" . kkPrintText($beskrivelse[$x], $charset) . "</td>\n";
+		name='besk$x' $de_fok value =\"$beskrivelseNewAttr\" onchange='javascript:docChange = true;'>" . kkPrintText($beskrivelse[$x], $charset) . "</td>\n";
 		print "<td><input class='inputbox' type='text' style='text-align:left;width:25px;'
 		name='d_ty$x' $de_fok value =\"$d_type[$x]\" onchange='javascript:docChange = true;'></td>\n";
 		print "<td><input class='inputbox' type='text' autocomplete='off' style='text-align:right;width:75px;'
@@ -5454,10 +5461,12 @@ if (($bogfort && $bogfort != '-') || $udskriv) {
 	######################################################################################################################################
 	function ompost($ompost)
 	{
-		global $sprog_id;
+		global $sprog_id, $charset;
 
 		$ompost_til = isset($_GET['ompost_til']) ? $_GET['ompost_til'] : Null;
-		$kladde_id = isset($_GET['kladde_id']) ? $_GET['kladde_id'] : Null;
+		$kladde_id = isset($_GET['kladde_id']) ? (int) $_GET['kladde_id'] : 0;
+		$ompost_id = (int) $ompost;
+		$htmlCharset = !empty($charset) ? (string) $charset : 'UTF-8';
 		$x = 0;
 		if (!$ompost_til) {
 			$x = 0;
@@ -5468,7 +5477,10 @@ if (($bogfort && $bogfort != '-') || $udskriv) {
 			$q = db_select("select * from kladdeliste where bogfort='-'", __FILE__ . " linje " . __LINE__);
 			while ($r = db_fetch_array($q)) {
 				$x++;
-				print "<tr><td><a href=kassekladde.php?kladde_id=$kladde_id&ompost=$ompost&ompost_til=$r[id]>$r[id]</a></td><td>$r[kladdenote]</td><td>$r[oprettet_af]</td></tr>";
+				$rowId = (int) $r['id'];
+				$rowNote = htmlspecialchars((string) ($r['kladdenote'] ?? ''), ENT_QUOTES | ENT_SUBSTITUTE, $htmlCharset);
+				$rowAuthor = htmlspecialchars((string) ($r['oprettet_af'] ?? ''), ENT_QUOTES | ENT_SUBSTITUTE, $htmlCharset);
+				print "<tr><td><a href=kassekladde.php?kladde_id=$kladde_id&ompost=$ompost_id&ompost_til=$rowId>$rowId</a></td><td>$rowNote</td><td>$rowAuthor</td></tr>";
 			}
 			if ($x == 0) {
 				print "<body onLoad=\"javascript:alert('".findtekst('2597|Der skal først oprettes en kassekladde som posteringen kan tilbageføres til', $sprog_id)."')\">";

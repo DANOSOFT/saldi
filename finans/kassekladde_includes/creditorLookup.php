@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- finans/kassekladde_includes/creditorLookup.php--- lap 4.0.8 --- 2023-06-26 ---
+// --- finans/kassekladde_includes/creditorLookup.php--- ver 5.1.1 --- 2026-12-12 ---
 // LICENS
 //
 // This program is free software. You can redistribute it and / or
@@ -20,8 +20,10 @@
 // but WITHOUT ANY KIND OF CLAIM OR WARRANTY. See
 // GNU General Public License for more details.
 //
-// Copyright (c) 2003-2023 saldi.dk aps
+// Copyright (c) 2003-2026 Danosoft ApS
 // ----------------------------------------------------------------------
+// 20261129 LH HTML-escape the party number, name and address (they can come from an imported SAF-T file).
+// 20261212 CDX/AST Escape imported creditor names and addresses.
 function creditorLookup($find,$sort,$fokus,$opslag_id,$id,$kladde_id,$bilag,$dato,$beskrivelse,$d_type,$debet,$k_type,$kredit,$faktura,$belob,$momsfri,$afd,$projekt,$ansat,$valuta,$forfaldssato,$betailngs_id,$lobenr) {
 	
 	global $bgcolor,$bgcolor2,$bgcolor5;
@@ -108,14 +110,14 @@ function creditorLookup($find,$sort,$fokus,$opslag_id,$id,$kladde_id,$bilag,$dat
 		print "<tr bgcolor=$linjebg>";
 		if ((strstr($fokus,"debe"))||(strstr($fokus,"d_ty"))){$tmp = "<a href='../finans/kassekladde.php?fokus=$fokus&kladde_id=$kladde_id&id=$id&bilag=$bilag&dato=$dato&beskrivelse=$beskr&d_type=$d_type&debet=$kontonr&k_type=$k_type&kredit=$kredit&faktura=$faktura&belob=$belob&belob=$belob&momsfri=$momsfri&afd=$afd&projekt=$projekt&ansat=$ansat&valuta=$valuta&lobenr=$lobenr&find=$find'>";}
 		else {$tmp="<a href='../finans/kassekladde.php?fokus=$fokus&kladde_id=$kladde_id&id=$id&bilag=$bilag&dato=$dato&beskrivelse=$beskr&d_type=$d_type&debet=$debet&k_type=$k_type&kredit=$kontonr&faktura=$faktura&belob=$belob&belob=$belob&momsfri=$momsfri&afd=$afd&projekt=$projekt&ansat=$ansat&valuta=$valuta&lobenr=$lobenr&find=$find'>";}
-		print "<td> $tmp $row[kontonr]</a><br></td>";
-		print "<td> $tmp ". stripslashes($row['firmanavn']) ."</a><br></td>";
-		print "<td> $tmp $row[addr1]</a><br></td>";
-		print "<td> $tmp $row[addr2]</a><br></td>";
-		print "<td> $tmp $row[postnr]</a><br></td>";
-		print "<td> $tmp $row[bynavn]</a><br></td>";
-		print "<td> $tmp $row[kontakt]</a><br></td>";
-		print "<td> $tmp $row[tlf]</a><br></td>";
+		print "<td> $tmp ".htmlspecialchars((string) $row['kontonr'], ENT_QUOTES | ENT_SUBSTITUTE, $GLOBALS['charset'] ?? 'UTF-8')."</a><br></td>";
+		print "<td> $tmp ". htmlspecialchars((string) stripslashes($row['firmanavn']), ENT_QUOTES | ENT_SUBSTITUTE, $GLOBALS['charset'] ?? 'UTF-8') ."</a><br></td>";
+		print "<td> $tmp ".htmlspecialchars((string) $row['addr1'], ENT_QUOTES | ENT_SUBSTITUTE, $GLOBALS['charset'] ?? 'UTF-8')."</a><br></td>";
+		print "<td> $tmp ".htmlspecialchars((string) $row['addr2'], ENT_QUOTES | ENT_SUBSTITUTE, $GLOBALS['charset'] ?? 'UTF-8')."</a><br></td>";
+		print "<td> $tmp ".htmlspecialchars((string) $row['postnr'], ENT_QUOTES | ENT_SUBSTITUTE, $GLOBALS['charset'] ?? 'UTF-8')."</a><br></td>";
+		print "<td> $tmp ".htmlspecialchars((string) $row['bynavn'], ENT_QUOTES | ENT_SUBSTITUTE, $GLOBALS['charset'] ?? 'UTF-8')."</a><br></td>";
+		print "<td> $tmp ".htmlspecialchars((string) $row['kontakt'], ENT_QUOTES | ENT_SUBSTITUTE, $GLOBALS['charset'] ?? 'UTF-8')."</a><br></td>";
+		print "<td> $tmp ".htmlspecialchars((string) $row['tlf'], ENT_QUOTES | ENT_SUBSTITUTE, $GLOBALS['charset'] ?? 'UTF-8')."</a><br></td>";
 		print "</tr>\n";
 	}
 	print "</tbody></table></td></tr></tbody></table>";
