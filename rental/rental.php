@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- debitor/ordreliste.php --- ver 5.1.1 --- 2026-12-18 ---
+// --- debitor/ordreliste.php --- ver 5.1.1 --- 2026-12-19 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -48,6 +48,7 @@
 //                 Whether the order is invoiced is asked in SQL that PostgreSQL, MySQL and MariaDB run alike; the expiry is compared with TO_TIMESTAMP() as before.
 // 20261123 CL/ASR Integration: remoteBookingLink() builds the link on the scheme, host and port the page was opened on (20261105), with the account in ?db= (SST-992).
 // 20261218 CDX/ASR Require an explicit booking licence before booking access, loading it before online.php switches databases.
+// 20261219 CDX/ASR Keep expired holds with an issued payment for reconciliation rather than deleting a possibly paid booking.
     @session_start();
     $s_id=session_id();
     $header = "nix";
@@ -81,6 +82,7 @@
     }
     include_once("../includes/stdFunc/ensureTableAndColumns.php");
     include_once(__DIR__ . "/../includes/stdFunc/rentalPeriodTaken.php");
+    include_once(__DIR__ . "/../includes/vibrantPayment.php");
 
     // "Brug adgangskode" (SST-850): true when no password protection applies or this session has
     // entered the current password. The unlock marker is bound to the stored hash, so enabling or
@@ -156,6 +158,7 @@
     // A hold whose order is invoiced (status 3 or more, or an invoice number) is a booking: it is kept and no longer
     // expires. Its order was invoiced while the hold waited, by staff or by an approval that stopped before it ended the expiry.
     function cleanUpExpiredBookings(){
+        global $db;
         $currentTime = time();
         $currentTimeFormatted = date('Y-m-d H:i:s', $currentTime); // Format current time as a string
     
@@ -165,9 +168,12 @@
         $invoiced = "EXISTS (SELECT 1 FROM ordrer WHERE ordrer.id = rentalperiod.order_id AND rentalperiod.order_id > 0"
             . " AND (ordrer.status >= 3 OR TRIM(ordrer.fakturanr) <> ''))"; // ordrer.fakturanr is a text column
         db_modify("UPDATE rentalperiod SET expiry_time = NULL WHERE $expired AND $invoiced", __FILE__ . " linje " . __LINE__);
+        // A provider can already have captured an issued payment before the browser finishes.
+        // Keep its hold pending for server verification, including after a licence is re-enabled.
+        $unbound = rental_payment_ready($db) ? "COALESCE(payment_id, '') = ''" : "1=1";
         $query = "
             DELETE FROM rentalperiod
-            WHERE $expired AND NOT $invoiced
+            WHERE $expired AND NOT $invoiced AND $unbound
         ";
         db_modify($query, __FILE__ . " linje " . __LINE__);
     }

@@ -1,6 +1,7 @@
 <?php
 // 20261218 CDX/ASR Isolate booking entry scripts: only master licence/routing reads are allowed before a denial.
 // 20261218 CDX/ASR Model the authenticated tenant database and surface PHP diagnostics consistently with CI.
+// 20261219 CDX/ASR Load completion ownership guards while exercising the disabled entry points.
 
 error_reporting(E_ALL);
 ini_set('display_errors', 'stderr');
@@ -121,7 +122,7 @@ function db_modify(...$arguments)
     throw new BookingDataReached();
 }
 
-$copied = [$endpoint, 'includes/bookingAccess.php', 'includes/license_func.php', 'includes/stdFunc/featureLicense.php', 'includes/publicTenantDb.php'];
+$copied = [$endpoint, 'includes/bookingAccess.php', 'includes/bookingPaymentCompletion.php', 'includes/license_func.php', 'includes/stdFunc/featureLicense.php', 'includes/publicTenantDb.php', 'includes/stdFunc/rentalBookingCustomer.php', 'mysale/shopLookup.php'];
 foreach ($copied as $path) {
     $directory = dirname($temporary . '/' . $path);
     if (!is_dir($directory)) {
@@ -131,7 +132,7 @@ foreach ($copied as $path) {
     // CLI has php://stdin, whereas the web entry point reads php://input.
     file_put_contents($temporary . '/' . $path, str_replace('php://input', 'php://stdin', $source));
 }
-foreach (['includes/connect.php', 'includes/std_func.php', 'includes/ordrefunc.php', 'includes/vibrantPayment.php', 'includes/stdFunc/ensureTableAndColumns.php', 'includes/stdFunc/rentalPeriodTaken.php', 'includes/stdFunc/rentalClosedDays.php', 'includes/stdFunc/rentalBookingCustomer.php', 'mysale/shopLookup.php'] as $path) {
+foreach (['includes/connect.php', 'includes/std_func.php', 'includes/ordrefunc.php', 'includes/vibrantPayment.php', 'includes/stdFunc/ensureTableAndColumns.php', 'includes/stdFunc/rentalPeriodTaken.php', 'includes/stdFunc/rentalClosedDays.php'] as $path) {
     $directory = dirname($temporary . '/' . $path);
     if (!is_dir($directory)) {
         mkdir($directory, 0700, true);
