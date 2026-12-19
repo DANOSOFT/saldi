@@ -1,7 +1,10 @@
 <?php
-
+//
 // 20250130 migrate utf8_en-/decode() to mb_convert_encoding
 // 20261103 CL/MMR SD-799 The created/transferred/approved/rejected "by" labels use the author text.
+// 20261218 LOE SST-937 The created/transferred/approved/rejected dates go through datotidTilDatoOgTid(), so a text value cannot stop the slip page with a date() TypeError.
+// 20261218 LOE SST-937 (review) The four slip dates are trimmed before the date rows are drawn, so a space-only value omits the row and does not hide the approved date.
+// 20261218 LOE SST-937 (review) The trimmed dates are display-only ($visOprettet, $visAfsluttet, $visGodkendt, $visAfvist), so the rest of the page still uses the stored values.
 
 function vis_loen($id) {
 	global $charset;
@@ -438,27 +441,31 @@ function vis_loen($id) {
 					}
 					print "</div><!-- end of contentA -->";
 
-				if ($oprettet) {
+				$visOprettet  = trim((string)$oprettet);
+				$visAfsluttet = trim((string)$afsluttet);
+				$visGodkendt  = trim((string)$godkendt);
+				$visAfvist    = trim((string)$afvist);
+				if ($visOprettet) {
 						print "<table border=\"0\" cellspacing=\"0\" width=\"780\">
 						<tr>
-							<td><b>".findtekst('65|Oprettet', $sprog_id).":</b></td><td>".findtekst('2882|d.', $sprog_id)."".date("d-m-Y",$oprettet)." ".findtekst('2883|kl.', $sprog_id)." ".date("H:i",$oprettet)."</td>
+							<td><b>".findtekst('65|Oprettet', $sprog_id).":</b></td><td>".findtekst('2882|d.', $sprog_id)."".datotidTilDatoOgTid($visOprettet, findtekst('2883|kl.', $sprog_id))."</td>
 							<td><b>".lcfirst(findtekst('8417|Af', $sprog_id)).":</b> $oprettet_af</td>
 							<td><b>".findtekst('1134|Løbenr.', $sprog_id).":&nbsp;</b>$loen_nr</td>
 							<td><b>".findtekst('494|Status', $sprog_id).":&nbsp;</b>$status</td>
 							
 						</tr>";
-					if ($afsluttet) {
-						print "<tr><td><b>".findtekst('2790|Overført', $sprog_id).":</b></td><td>".findtekst('2882|d.', $sprog_id)."".date("d-m-Y",$afsluttet)." ".findtekst('2883|kl.', $sprog_id)." ".date("H:i",$afsluttet)."</td>
+					if ($visAfsluttet) {
+						print "<tr><td><b>".findtekst('2790|Overført', $sprog_id).":</b></td><td>".findtekst('2882|d.', $sprog_id)."".datotidTilDatoOgTid($visAfsluttet, findtekst('2883|kl.', $sprog_id))."</td>
 							<td><b>".lcfirst(findtekst('8417|Af', $sprog_id)).":</b> $afsluttet_af</td></tr>";
 					}
-					if ($godkendt) {
-						print "<tr><td><b>".findtekst('2937|Godkendt', $sprog_id).":</b></td><td>".findtekst('2882|d.', $sprog_id)."".date("d-m-Y",$godkendt)." ".findtekst('2883|kl.', $sprog_id)." ".date("H:i",$godkendt)."</td>
+					if ($visGodkendt) {
+						print "<tr><td><b>".findtekst('2937|Godkendt', $sprog_id).":</b></td><td>".findtekst('2882|d.', $sprog_id)."".datotidTilDatoOgTid($visGodkendt, findtekst('2883|kl.', $sprog_id))."</td>
 							<td><b>".lcfirst(findtekst('8417|Af', $sprog_id)).":</b> $godkendt_af</td>";
  							if ($master_nr) print"<td><b>".findtekst('3034|Afr. på', $sprog_id)."&nbsp; : </b>$master_nr</td>"; #20151215
 							print "</tr>";
 					}
-					if ($afvist) {
-						print "<tr><td><b>".findtekst('3011|Afvist', $sprog_id).":</b></td><td>".findtekst('2882|d.', $sprog_id)."".date("d-m-Y",$afvist)." ".findtekst('2883|kl.', $sprog_id)." ".date("H:i",$afvist)."</td>
+					if ($visAfvist) {
+						print "<tr><td><b>".findtekst('3011|Afvist', $sprog_id).":</b></td><td>".findtekst('2882|d.', $sprog_id)."".datotidTilDatoOgTid($visAfvist, findtekst('2883|kl.', $sprog_id))."</td>
 							<td><b>".lcfirst(findtekst('8417|Af', $sprog_id)).":</b> $afvist_af</td></tr>";
 					}
 					print "</table>";
