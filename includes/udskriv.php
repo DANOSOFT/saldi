@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- includes/udskriv.php --- ver 5.1.1 --- 2026-12-01---
+// --- includes/udskriv.php --- ver 5.1.1 --- 2026-12-10---
 // LICENS
 //
 // This program is free software. You can redistribute it and / or
@@ -57,6 +57,7 @@
 // 20261104 CL/ASR A PDF print that cannot be made shows the error box (includes/errorReport.php) with a report to Saldi instead of "Kontakt support"; Tilbage stays below it.
 // 20261105 CL/MMR SD-807 The PDF error texts and the print choice screen (Luk, Udskriftsvalg) are shown in the user's language.
 //                 The print-batch error is escaped in the page charset.
+// 20261109 CL/SZ MB-137 historik() escapes the order's contact and reference before looking them up in ansatte.
 // 20261112 CL/MMR SST-1015 Removed the DIAG error_log line written on every print.
 // 20261113 CDX/NTR Keep error reporting and translate the PDF fallback in the page charset.
 // 20261120 CDX/NTR Prepare non-A4 backgrounds as real PDFs and rebuild invalid cached copies.
@@ -64,6 +65,7 @@
 // 20261127 CDX/NTR Return single POS delivery-note PDFs to the same checkout sale in both menu layouts.
 // 20261130 CL/MMR SST-1052 historik(): the document is uploaded and checked with ncftpRun() (no shell); files are moved in PHP and ps2pdf gets a quoted file name.
 // 20261201 CDX/NTR Use the checkout's explicit return URL for delivery notes.
+// 20261210 CL/SZ MB-137 historik() escapes the order's contact and reference without encoding conversion (db_escape_string(..., false)), so a LATIN9 database keeps their bytes (CodeRabbit).
 
 @session_start();
 $s_id=session_id();
@@ -508,8 +510,8 @@ global $exec_path;
 	$r=db_fetch_array(db_select("select * from ordrer where id='$id'",__FILE__ . " linje " . __LINE__));
 	$kundeordnr=$r['kundeordnr'];
 	$konto_id=$r['konto_id'];
-	$kontakt=$r['kontakt'];
-	$ref=$r['ref'];
+	$kontakt=db_escape_string($r['kontakt'] ?? '', false);
+	$ref=db_escape_string($r['ref'] ?? '', false);
 	$status=$r['status'];
 	$art=$r['art'];
 
