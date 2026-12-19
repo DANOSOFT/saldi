@@ -104,6 +104,7 @@
 // 20261130 CDX/NTR Honor opt-in query exceptions and allow metadata escaping without encoding conversion.
 // 20261201 CDX/NTR Preserve connection-aware input conversion alongside the explicit metadata encoding bypass.
 // 20261215 CDX/NTR Clarify and clear the LIKE scanner's token context after quoted SQL operands.
+// 20261216 CL/MMR SST-1090 transaktion() returns whether the statement worked, so a caller can see a refused COMMIT.
 // 20261217 CL/MMR SST-1058 tbl_exists(): on PostgreSQL a missing table returns 0 without reading a field of the empty result (a refused POST printed a warning on an administration database without audit_log). Same line as SD-831 (PR #1139).
 require_once __DIR__ . '/sharedFile.php';
 
@@ -775,6 +776,12 @@ if (!function_exists('db_num_fields')) {
 }
 
 if (!function_exists('transaktion')) {
+	/**
+	 * Runs a transaction statement (begin, commit, rollback) and keeps the nesting depth.
+	 *
+	 * @param string $qtext The statement.
+	 * @return bool Whether the database accepted it (SST-1090: a refused COMMIT is false); callers may ignore it.
+	 */
 	function transaktion($qtext){
 		global $brugernavn;
 		global $db_type;
@@ -800,7 +807,7 @@ if (!function_exists('transaktion')) {
 		} else {
 			$query = pg_query($connection, $qtext);
 		}
-
+		return $query !== false; #20261216 SST-1090 whether the statement worked, e.g. a COMMIT the database refused
 	}
 }
 
