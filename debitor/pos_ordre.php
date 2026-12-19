@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- debitor/pos_ordre.php --- ver 5.1.1 --- 2026.12.09 ---
+// --- debitor/pos_ordre.php --- ver 5.1.1 --- 2026.12.17 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -162,6 +162,9 @@
 // 20261209 CL/MMR SST-1116: function posbogfor: only sales from the active fiscal year are posted again (fakturadate >= regnstart), as before 20261117.
 //                 Unposted sales from earlier years were posted into those years without a warning, and the opening-balance carry then rewrote the primo of every following year up to the active one.
 //                 posCloseCarries() gets the same lower bound, so an old unposted sale no longer makes the close wait for the carry's lock.
+// 20261217 CL/MMR SST-1128: The user-switch dialog keeps the order, table and menu it was opened from, and the switch is handled before the order is chosen.
+//                 After the right password the till goes back to that order, table and menu; after a wrong one the user is unchanged and the till goes back to it too.
+//                 Without an order or table (the timeout switch) the till chooses the order as before, and a wrong password opens the dialog again.
 @session_start();
 $s_id = session_id();
 ob_start();
@@ -376,8 +379,20 @@ if (isset($_GET['skift_bruger'])) {
 		if (!is_string($forvalgtBruger)) {
 			$forvalgtBruger = '';
 		}
-		skift_bruger(null, null, 1, $forvalgtBruger);
+		skift_bruger(null, null, 1, $forvalgtBruger, posUserSwitchReturn($_GET));
 	}
+	exit;
+}
+if (isset($_POST['ny_bruger'])) {
+	// SST-1128: the switch from the dialog is handled here, before the order and table are chosen from the user,
+	// and the till then goes back to the order, table and menu the dialog was opened from
+	$retur = posUserSwitchReturn($_POST, 'retur_');
+	$nyBruger = ifset($_POST, 'ny_bruger', '');
+	$kode = ifset($_POST, 'kode', '');
+	if (is_string($nyBruger) && $nyBruger !== '') {
+		skift_bruger($nyBruger, is_string($kode) ? $kode : '', 1, '', $retur);
+	}
+	print "<meta http-equiv=\"refresh\" content=\"0;URL=pos_ordre.php?{$posNavigationQuery}" . http_build_query($retur) . "\">\n";
 	exit;
 }
 if (isset($_POST['bon']) && $_POST['bon']) {
@@ -441,8 +456,6 @@ if (isset($_GET['bordnr']))
 if (isset($_POST['id']) && $_POST['id'])
 	$id = $_POST['id'];
 if (!$id && !$bordnr && $bordnr != '0') { #20150305
-	if (isset($_POST['ny_bruger']) && $_POST['ny_bruger'])
-		skift_bruger($_POST['ny_bruger'], $_POST['kode'], 1); #20150402
 	for ($i = 0; $i < count($bord); $i++) {
 		if (strstr(strtolower($bord[$i]), strtolower($brugernavn))) {
 			$bordnr = $i;
@@ -1747,8 +1760,9 @@ if ($vis_kassenr) {
 	$afd_lager=$r['box1'];
 }
 */
-if ($ny_bruger && $ny_bruger != $brugernavn || $skift_bruger == 1)
+if ($ny_bruger && (string) $ny_bruger !== (string) $brugernavn || $skift_bruger == 1) {
 	skift_bruger($ny_bruger, $kode, 1);
+}
 if (!isset($momssats))
 	$momssats = find_momssats($id, $kasse);
 # Overordnet tabel
@@ -2107,9 +2121,10 @@ function betaling($id, $momssats, $betaling, $betaling2, $modtaget, $modtaget2, 
  * @param string|null $kode           Password posted from the dialog
  * @param int         $pwtjek         Always 1 since MB-162 removed the passwordless mode 2
  * @param string      $forvalgtBruger User name to preselect in the dialog (sent by the Ekspedient button)
+ * @param array<string, string> $retur Order, table and menu to go back to, from posUserSwitchReturn() (SST-1128)
  * @return void
  */
-function skift_bruger($ny_bruger, $kode, $pwtjek, $forvalgtBruger = '') {
+function skift_bruger($ny_bruger, $kode, $pwtjek, $forvalgtBruger = '', $retur = array()) {
 	$posNavigationQuery = nav_popup_query($_GET, $_POST);
 	global $brugernavn;
 	global $s_id;
@@ -2145,6 +2160,10 @@ function skift_bruger($ny_bruger, $kode, $pwtjek, $forvalgtBruger = '') {
 		print "</option></td>\n";
 		print "<td><input class=\"inputbox\" type=\"password\" style=\"width:100px;font-size:$ifs;\" name=\"kode\" value=\"\"></td></tr>\n";
 		print "<tr><td colspan=\"2\" align=center>\n";
+		// SST-1128: whole numbers only (posUserSwitchReturn), so they need no escaping
+		foreach ($retur as $key => $value) {
+			print "<input type=\"hidden\" name=\"retur_$key\" value=\"$value\">\n";
+		}
 		$stil = find_stil('knap', 3, 0);
 		print "<input type=\"submit\" style=\"width:400px;font-size:$ifs;\" name=\"skift_password\" value=\"OK\">\n";
 		print "</form>\n";
@@ -2164,10 +2183,32 @@ function skift_bruger($ny_bruger, $kode, $pwtjek, $forvalgtBruger = '') {
 		} else {
 			$alert = findtekst(1868, $sprog_id);
 			print "<BODY onLoad=\"javascript:alert('$alert')\">\n";
-			print "<meta http-equiv=\"refresh\" content=\"0;URL=pos_ordre.php?{$posNavigationQuery}skift_bruger=1\">\n";
+			// SST-1128: back to the order or table the dialog was opened from, without one (the timeout switch) the dialog again
+			$returQuery = http_build_query($retur);
+			$target = ($returQuery !== '') ? $returQuery : 'skift_bruger=1';
+			print "<meta http-equiv=\"refresh\" content=\"0;URL=pos_ordre.php?{$posNavigationQuery}{$target}\">\n";
 			exit;
 		}
 	}
+}
+
+/**
+ * SST-1128: reads the order, table and menu the till showed when the user-switch dialog was opened, so the till can go back to them after the switch.
+ * Only whole numbers are kept, and the order id only when it is above 0 (the timeout switch sends id=0 and keeps the usual choice of order).
+ *
+ * @param array<string, mixed> $source $_GET when the dialog is opened, $_POST when it is posted
+ * @param string               $prefix Prefix of the keys in $source ('retur_' for the dialog's hidden fields)
+ * @return array<string, string> Some of the keys id, bordnr, sidemenu, bundmenu and menu_id, in that order
+ */
+function posUserSwitchReturn(array $source, string $prefix = ''): array {
+	$retur = array();
+	foreach (array('id', 'bordnr', 'sidemenu', 'bundmenu', 'menu_id') as $key) {
+		$value = ifset($source, $prefix . $key, '');
+		if (is_string($value) && ctype_digit($value) && ($key !== 'id' || (int) $value > 0)) {
+			$retur[$key] = (string) (int) $value;
+		}
+	}
+	return $retur;
 }
 
 function find_bon($bon) {
