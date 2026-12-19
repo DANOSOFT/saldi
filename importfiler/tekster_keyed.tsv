@@ -221,6 +221,7 @@ bank.feed.ledger_n	Konto %s	Account %s	Konto %s
 bank.feed.line_deleted	Linjen er slettet i kassekladden	The line has been deleted in the cash journal	Linjen er slettet i kassekladden
 bank.feed.manage	Administrér	Manage	Administrer
 bank.feed.move_duplicate_confirm	Flyt posteringen til Nye, selv om en ens postering allerede findes?	Move the entry to New, even though an identical entry already exists?	Flytte posteringen til Nye, selv om en lik postering allerede finnes?
+bank.feed.move_not_seen_confirm	Flyt posteringen til Nye, selv om banken ikke sendte den ved den seneste fulde hentning?	Move the entry to New even though the bank did not send it in the last complete fetch?	Flytt posteringen til Nye selv om banken ikke sendte den ved siste fulle henting?
 bank.feed.move_to_new	Flyt til Nye	Move to New	Flytt til Nye
 bank.feed.never_fetched	Endnu ikke hentet	Not fetched yet	Ikke hentet ennå
 bank.feed.never_imported	Endnu ingen	None yet	Ingen ennå

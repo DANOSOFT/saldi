@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- bank_integration/includes/ebJournal.php --- ver 5.1.1 --- 2026-11-19 ---
+// --- bank_integration/includes/ebJournal.php --- ver 5.1.1 --- 2026-12-19 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -35,6 +35,7 @@
 // 20261116 CL/LH The user name is compared with kladdeliste.hvem as UTF-8 (ebUtf8()), also on an ISO-8859-15 tenant.
 // 20261117 CL/LH accept_change requires the hash of the changed payload the user was shown.
 // 20261119 CL/LH Picked lines go into the journal oldest first within a day, in the bank's order (day_position).
+// 20261219 LOE SST-1158 (review) Restoring a skipped not_seen line keeps it in review, "Flyt til Nye" is offered for it with a confirmation, and an empty answer marks nothing.
 
 require_once __DIR__ . '/ebSchema.php';
 require_once __DIR__ . '/ebStore.php';
@@ -263,18 +264,20 @@ function ebTransactionAction(int $txId, string $action, string $actor, ?string $
         if ($action === 'ignore' && in_array($tx['review_state'], ['pending', 'review', 'pre_cutover'], true) && $tx['link_id'] === null) {
             $fields = ['review_state' => 'ignored'];
         } elseif ($action === 'restore' && $tx['review_state'] === 'ignored') {
-            // Skipping keeps review_reason; a restored possible duplicate goes back to review, never to the automatic queue.
-            $review = $tx['review_reason'] === 'possible_duplicate'
-                ? ['state' => 'review', 'reason' => 'possible_duplicate'] : ebInitialReview($tx, $account['import_from']);
+            // Skipping keeps review_reason; a restored line that review held goes back to review, never to the automatic queue.
+            $review = in_array($tx['review_reason'], ['possible_duplicate', 'not_seen'], true)
+                ? ['state' => 'review', 'reason' => $tx['review_reason']] : ebInitialReview($tx, $account['import_from']);
             $fields = ['review_state' => $review['state'], 'review_reason' => $review['reason']];
         } elseif ($action === 'reimport' && $tx['review_state'] === 'imported') {
             $link = ebRow('SELECT * FROM bank_import_links WHERE id=' . (int)$tx['link_id'] . ' FOR UPDATE');
             if ($link && $link['disposition'] === 'deleted') {
                 ebUpdate('bank_import_links', (int)$link['id'], ['disposition' => 'replaced', 'disposition_at' => ebNow()]);
-                $fields = ['review_state' => 'pending', 'review_reason' => null, 'link_id' => null];
+                $fields = ['review_state' => 'pending', 'review_reason' => null, 'link_id' => null, 'not_seen_at' => null];
             }
-        } elseif ($action === 'import' && $tx['review_state'] === 'review' && in_array($tx['review_reason'], ['possible_duplicate', 'after_review'], true) && $tx['link_id'] === null) {
-            $fields = ['review_state' => 'pending', 'review_reason' => null];
+        } elseif ($action === 'import' && $tx['review_state'] === 'review' && in_array($tx['review_reason'], ['possible_duplicate', 'after_review', 'not_seen'], true) && $tx['link_id'] === null) {
+            // A not_seen line the user moves to Nye keeps not_seen_at set, so the next complete fetch does not flag it again.
+            $fields = ['review_state' => 'pending', 'review_reason' => null]
+                + ($tx['review_reason'] === 'not_seen' ? ['not_seen_at' => ebNow()] : []);
         } elseif ($action === 'import_value_date' && $tx['review_state'] === 'review' && $tx['review_reason'] === 'missing_date' && $tx['value_date'] !== null) {
             $tx['date_override'] = $tx['value_date'];
             $review = ebInitialReview($tx, $account['import_from']);

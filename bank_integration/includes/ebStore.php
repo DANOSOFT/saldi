@@ -36,6 +36,17 @@
 require_once __DIR__ . '/ebNormalize.php';
 
 /**
+ * Dedup key of a reference-bearing line.
+ *
+ * @param string $entryReference The bank's entry reference.
+ * @return string 'r:' followed by the sha256 of the full reference.
+ */
+function ebReferenceKey(string $entryReference): string
+{
+    return 'r:' . hash('sha256', $entryReference);
+}
+
+/**
  * @param list<array<string,mixed>> $normalizedWithRef
  * @param list<array<string,mixed>> $normalizedWithoutRef Complete no-reference window, never one page.
  * @return array{new:int, changed:int, review:int, skipped:int}
@@ -72,7 +83,7 @@ function ebPersistTransactionsChecked(int $accountId, array $normalizedWithRef, 
                     if ($n['entry_reference'] === null || $n['entry_reference'] === '') {
                         throw new InvalidArgumentException('Reference row without reference');
                     }
-                    $key = 'r:' . hash('sha256', $n['entry_reference']);
+                    $key = ebReferenceKey($n['entry_reference']);
                     $row = ebRow('SELECT * FROM bank_transactions WHERE account_id=' . (int)$accountId . ' AND dedup_key=' . ebSql($key) . ' FOR UPDATE');
                     if (!$row) {
                         ebStoreNew($account, $n, $key, $runId, false, $counts);
@@ -178,19 +189,23 @@ function ebMarkMissingReferences(int $accountId, string $from, string $to, array
         $seen = array_fill_keys($seenKeys, true);
         $counts = ['pending' => 0, 'imported' => 0];
         // Rows with booking_date = today are left alone: the bank can still send lines for the current day.
-        $rows = ebRows('SELECT id, dedup_key, review_state, link_id FROM bank_transactions'
+        $rows = ebRows('SELECT id, dedup_key, review_state, review_reason, link_id, not_seen_at FROM bank_transactions'
             . ' WHERE account_id=' . (int)$accountId . " AND dedup_key LIKE 'r:%'"
             . ' AND booking_date >= ' . ebSql($from) . ' AND booking_date < ' . ebSql($to) . ' FOR UPDATE');
         foreach ($rows as $row) {
             if (isset($seen[$row['dedup_key']])) {
                 continue;
             }
-            if ($row['review_state'] === 'pending' && $row['link_id'] === null) {
+            // A pending line with not_seen_at was moved there by the user (the Flyt til Nye override); the next fetch leaves it alone.
+            if ($row['review_state'] === 'pending' && $row['link_id'] === null && $row['not_seen_at'] === null) {
                 ebUpdate('bank_transactions', (int)$row['id'], ['review_state' => 'review', 'review_reason' => 'not_seen']);
                 $counts['pending']++;
             } elseif ($row['review_state'] === 'imported' || $row['link_id'] !== null) {
-                ebUpdate('bank_transactions', (int)$row['id'], ['not_seen_at' => ebNow()]);
-                $counts['imported']++;
+                // Keep the first time the line went missing; a later fetch does not move the mark.
+                if ($row['not_seen_at'] === null) {
+                    ebUpdate('bank_transactions', (int)$row['id'], ['not_seen_at' => ebNow()]);
+                    $counts['imported']++;
+                }
             }
         }
         return $counts;

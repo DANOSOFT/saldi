@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- bank_integration/feed.php --- ver 5.1.1 --- 2026-12-18 ---
+// --- bank_integration/feed.php --- ver 5.1.1 --- 2026-12-19 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -43,6 +43,7 @@
 // 20261118 CL/LH CodeRabbit: Hent nu counts the new lines from the run itself (new_count), and the "hent igen kl." notice only shows when the 5-minute limit refused the fetch; a running fetch or a lost lease shows the run's own message.
 // 20261120 CL/LH A "Vælg alle" button in the pick bar next to the actions (Adam missed the header checkbox); it turns into "Fravælg alle" when every row is ticked, and says "på siden" when there is more than one page.
 // 20261218 LOE SST-1158 An imported line the bank did not send in the last complete fetch shows the hint bank.feed.not_seen in its text cell.
+// 20261219 LOE SST-1158 (review) A not_seen line gets the "Flyt til Nye" button with its own confirmation, so a real line still has a way into a journal.
 
 /**
  * Injected by ../includes/online.php, included below:
@@ -209,9 +210,11 @@ function ebFeedRowActions(array $tx, string $disposition): string {
 	};
 	$skip = ebT(findtekst('bank.feed.skip|Spring over', ebLang()));
 	if ($state === 'review') {
-		if ($reason === 'after_review' || $reason === 'possible_duplicate') {
-			$buttons[] = $button('import', ebT(findtekst('bank.feed.move_to_new|Flyt til Nye', ebLang())), 'small',
-				$reason === 'possible_duplicate' ? ebT(findtekst('bank.feed.move_duplicate_confirm|Flyt posteringen til Nye, selv om en ens postering allerede findes?', ebLang())) : '');
+		if ($reason === 'after_review' || $reason === 'possible_duplicate' || $reason === 'not_seen') {
+			$confirm = $reason === 'possible_duplicate'
+				? ebT(findtekst('bank.feed.move_duplicate_confirm|Flyt posteringen til Nye, selv om en ens postering allerede findes?', ebLang()))
+				: ($reason === 'not_seen' ? ebT(findtekst('bank.feed.move_not_seen_confirm|Flyt posteringen til Nye, selv om banken ikke sendte den ved den seneste fulde hentning?', ebLang())) : '');
+			$buttons[] = $button('import', ebT(findtekst('bank.feed.move_to_new|Flyt til Nye', ebLang())), 'small', $confirm);
 		} elseif ($reason === 'changed_after_import') {
 			// The approval names the change shown here, so a newer change from the bank is never approved unseen.
 			$buttons[] = $button('accept_change', ebT(findtekst('bank.feed.accept_change|Godkend ændring', ebLang())), 'small', '',

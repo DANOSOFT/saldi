@@ -316,9 +316,13 @@ Dedup key (per local account):
    through yesterday (booking_date < date_to; today is still open at the bank). `ebMarkMissingReferences()`
    (ebStore.php) acts on the rows whose reference is not in that set: a `pending` row moves to `review` with
    review_reason `not_seen` (nothing is deleted; the reason of a row already in review is kept), an imported
-   row gets `not_seen_at` set, which the feed shows as a hint on the line. A reference that comes back clears
-   `not_seen_at`, and a `not_seen` row without an import link returns to `pending`. A failed run or a run that
-   hit the page cap marks nothing.
+   row gets `not_seen_at` set once (the first time it went missing; later fetches leave it), which the feed
+   shows as a hint on the line. A reference that comes back clears `not_seen_at`, and a `not_seen` row without
+   an import link returns to `pending`. A successful but empty answer (no booked line) marks nothing; a failed
+   run or a run that hit the page cap marks nothing.
+   Skipping a `not_seen` row and restoring it keeps it in `review` / `not_seen`. "Flyt til Nye" moves it to
+   `pending` and sets `not_seen_at` on it; a later complete fetch leaves a pending row with `not_seen_at` set
+   alone, and the feed shows the hint on the line. A reference that comes back clears `not_seen_at`.
 
 Initial review_state for a new row, in order: bad amount -> review/bad_amount; currency != 'DKK' ->
 review/unsupported_currency; booking_date null -> review/missing_date; account.import_from set and
