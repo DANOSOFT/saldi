@@ -1,4 +1,9 @@
 <?php
+/**
+ * Injected by ../includes/online.php, included below:
+ * @var string $db
+ * @var int $sprog_id
+ */
 @session_start();
 $s_id=session_id();
 
@@ -7,9 +12,7 @@ $permission_key = 'any';
 include("../includes/online.php");
 include("../includes/std_func.php");
 
-$id=if_isset($_GET['sag_id']);
-
-global $db;
+$id = (int)ifset($_GET, 'sag_id', 0);
 
 $url    = isset($_SERVER['HTTPS']) ? 'https://' : 'http://';
 $url   .= $_SERVER['SERVER_NAME'];
@@ -17,13 +20,14 @@ $url   .= htmlspecialchars($_SERVER['REQUEST_URI']);
 $urlstr = dirname(dirname($url));
 //echo $urlstr; exit();
 $x = 0;
-	$q=db_select("select * from bilag where assign_to='sager' and assign_id='$id' order by datotid asc",__FILE__ . " linje " . __LINE__);
-	while($r=db_fetch_array($q)) {
-		$bilag_id[$x]      = $r['id'];
-		$bilag_title[$x]   = $r['navn'];
-		$bilag_filtype[$x] = $r['filtype'];
-		$x++;
-	}
+$bilag_id = $bilag_title = $bilag_filtype = array();
+$q=db_select("select * from bilag where assign_to='sager' and assign_id='$id' order by datotid asc",__FILE__ . " linje " . __LINE__);
+while($r=db_fetch_array($q)) {
+	$bilag_id[$x]      = $r['id'];
+	$bilag_title[$x]   = $r['navn'];
+	$bilag_filtype[$x] = $r['filtype'];
+	$x++;
+}
 //print_r($bilag_filtype); exit();
 ?>
 <!doctype html>
@@ -187,6 +191,9 @@ body {
 			<a class="rotate-right" href="#"></a>
 			<div class="swiper-wrapper">
 			<?php
+			if (!$bilag_id) {
+				print "<div class=\"swiper-slide\"><p>".findtekst('3115|Der er ingen bilag', $sprog_id)."</p></div>\n";
+			}
 			for ($y=0;$y<count($bilag_id);$y++) {
 				if ($bilag_filtype[$y]=='pdf'||$bilag_filtype[$y]=='doc'||$bilag_filtype[$y]=='docx'||$bilag_filtype[$y]=='xls'||$bilag_filtype[$y]=='xlsx'||$bilag_filtype[$y]=='ppt'||$bilag_filtype[$y]=='pptx') {
 					$style="docs_style";
