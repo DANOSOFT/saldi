@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- finans/loppeafregning.php --- ver 5.1.0 --- 2026.11.10 ---
+// --- finans/loppeafregning.php --- ver 5.1.1 --- 2026.12.18 ---
 /// LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -29,6 +29,8 @@
 // 20260714 CX/PHR Skip items whose account part (from character six) is not numeric
 // 20261109 CL/SS SST-919: Leave out sales already settled at the cash count (ordrer.settletime > 0); query in loppeafregningSalesQuery().
 // 20261110 CL/SS SST-919 review: Leave out only the lines the cash count settles, so a zero-cost line or a line with a NULL value on a settled order stays here.
+// 20261218 CL/MMR SST-1164 Count the first five characters of the item number in characters, so a shop code with æ, ø or å gives the right account.
+//                 The includes use __DIR__ (Codex).
 
 @session_start();
 $s_id=session_id();
@@ -37,10 +39,11 @@ $modulnr=12;
 $title="loppeafregning";
 $css="../css/standard.css";
 		
-include("../includes/connect.php");
-include("../includes/online.php");
-include("../includes/std_func.php");
-include("../includes/forfaldsdag.php");
+include(__DIR__ . "/../includes/connect.php");
+include(__DIR__ . "/../includes/online.php");
+include(__DIR__ . "/../includes/std_func.php");
+include(__DIR__ . "/../includes/forfaldsdag.php");
+require_once __DIR__ . '/../includes/commissionShopCode.php';
 
 /**
  * Commission sales to settle in the journal.
@@ -100,7 +103,7 @@ if ($kladde_id && $fra && $til && $vareprefix) {
 	$totalsum=0;
 	$q=db_select($qtxt,__FILE__ . " linje " . __LINE__);
 	while ($r=db_fetch_array($q)) {
-		$kontoNr=substr($r['varenr'],5);
+		$kontoNr=commissionItemNoAfterShopCode($r['varenr']);
 		if ($kontoNr === '' || !ctype_digit($kontoNr)) {
 			if (!isset($invalidVarenr[$r['varenr']])) {
 				$invalidVarenr[$r['varenr']]=true;

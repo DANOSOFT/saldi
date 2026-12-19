@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// -- debitor/pos_ordre_includes/settleCommission/moveToCustomerAccount.php --- ver 5.1.1 -- 2026-12-11 --
+// -- debitor/pos_ordre_includes/settleCommission/moveToCustomerAccount.php --- ver 5.1.1 -- 2026-12-18 --
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -46,6 +46,8 @@
 //                 Each payment Dan betalingsliste makes stores the id of the customer's Afr open post in openpost_id and ordre_id 0, as debitor/betalinger.php's «Fra liste» reads it.
 //                 The open post's refnr stays one of the customer's settled orders.
 // 20261211 CDX/NTR SST-1116 Defer customer commission for prior-year sales that are still awaiting posting.
+// 20261218 CL/MMR SST-1164 Read the customer number after the 3-character shop code counted in characters, so a shop code with æ, ø or å settles to the right customer.
+//                 A customer number that is not digits only stops the settlement with the missing-account alert, before anything is written (Codex).
 
 /**
  * Injected from the local scope of posbogfor() in ../../pos_ordre.php,
@@ -66,6 +68,8 @@
  * @var string $customerCommissionAccountUsed
  */
 global $sprog_id;
+
+require_once __DIR__ . '/../../../includes/commissionShopCode.php';
 
 $settletime = date('U');
 $commissionFromDate = usdate($_POST['commissionFromDate'] ?? '');
@@ -141,7 +145,7 @@ foreach ($debitAccount as $prefix => $account) {
 	$qtxt.= "and ordrelinjer.pris != '0' and ordrelinjer.kostpris > '0' order by varer.varenr, ordrelinjer.id";
 	$q = db_select($qtxt, __FILE__ . " linje " . __LINE__);
 	while ($r = db_fetch_array($q)) {
-		$custNo = (string)substr($r['varenr'], 5);
+		$custNo = commissionItemNoAfterShopCode($r['varenr']);
 		$cost = afrund($r['kostpris'] * $r['antal'], 2);
 		$customerShare[$custNo] = ($customerShare[$custNo] ?? 0) + $cost;
 		$customerItemNo[$custNo] = $customerItemNo[$custNo] ?? $r['varenr'];
@@ -172,6 +176,11 @@ foreach ($customerShare as $custNo => $amount) {
 		continue;
 	}
 	$custNo = (string)$custNo;
+	if (!ctype_digit($custNo)) { # an account number is digits only: kbsøl1e3, kbsøl-12 or kbsøl1.5 names no customer
+		$txt = findtekst('commission.settle.customer_missing|Konto mangler for varenummer %s. Kommissionen er ikke afregnet.', $sprog_id);
+		alert(sprintf($txt, $customerItemNo[$custNo]));
+		return;
+	}
 	$qtxt = "select id, gruppe, firmanavn, bank_reg, bank_konto from adresser ";
 	$qtxt.= "where kontonr = '" . db_escape_string($custNo) . "' and art = 'D'";
 	$r = db_fetch_array(db_select($qtxt, __FILE__ . " linje " . __LINE__));
