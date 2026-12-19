@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- debitor/ordre.php --- ver 5.1.1 --- 2026-12-18 ---
+// --- debitor/ordre.php --- ver 5.1.1 --- 2026-12-19 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -302,11 +302,19 @@
 // 20261210 CL/MMR SST-1031 Merge of master (SST-967): the print/send handler takes the case card's email raw, as it does the form email, so its update escapes it once.
 //                 The redirect of a general copy of an OT on a case checks the posted order against the case the page was admitted for (sag_workflow_order_ok()) before it reads it.
 // 20261215 CL/SS SST-821 Print (inline) passes this order and its returside to the print, so Tilbage after printing comes back to the order and from there to where it was opened (e.g. Kassespor).
+// 20261217 CL/MMR SST-1063 The new line gives opret_ordrelinje() the raw item number, which it escapes itself, so an item number with an apostrophe (ABC'1) is found and added.
+//                 An item picked in the lookup (?vare_id=) is escaped in the query that reads it and HTML-escaped in the Varenr field, so a quote no longer breaks either.
+//                 The alert for a line that could not be added is a JavaScript string (jsString()), so an apostrophe in its text no longer breaks it.
+//                 The item number, ialt, the picked item's lager and fast_db are read with ifset() instead of if_isset(), so a missing vare0 no longer warns.
 // 20261217 CL/MMR SST-1083 Opret fragtbrev til Danske Fragtmænd only runs on a POST, under a row lock on the order, and asks DFM nothing when the order already has a consignment.
 //                 fedex_label is set only when DFM saved a consignment (201), and the POST redirects (PRG) and shows the answer once after it.
 //                 The DFM credentials are no longer logged to a fixed debug file outside the regnskab.
 //                 The block reads the posted pickup group as an integer and its optional fields with ifset(), and includes dfm_consignment.php from __DIR__.
 // 20261218 CL/MMR Merged master into MB-178.
+// 20261219 CL/MMR SST-1176 A variant picked in the item lookup (?vare_id=..&vsc=<variant barcode>) prefills the new line from the picked item, the variant's text and its own price, as opret_ordrelinje() saves it on Gem.
+//                 The prefill no longer reads from an empty lookup or queries the item group with an empty kodenr (SQL error on prices incl. VAT).
+//                 The VAT-free check reads box7 from its own result ($r, was the unset $r2).
+//                 The pick is read in the request block ($lookupPick), the prefill is orderLookupPrefill(), and the new line's description placeholder is HTML-escaped, so a double quote in a variant text no longer cuts it off (Codex r1).
 
 /**
  * Injected by ../includes/online.php, included below:
@@ -318,6 +326,7 @@
 $s_id = session_id();
 
 $antal = $beskrivelse = $enhed = $lagernr = $ordrlst = $pris = $reserveret = $varenr = array();
+$lookupPick = array('item_id' => 0, 'variant_barcode' => ''); // SST-1176 the item (and variant) picked in the item lookup, for ordreside()
 $afd_lager = $antal[0] = $art = NULL;
 $brugernavn = NULL;
 $default_procenttillag = $digital = NULL;
@@ -1386,11 +1395,12 @@ if ($id && $status < 3 && isset($_GET['vare_id'])) {
 		// Check if $vare_id[0] is not an array and can be a valid database ID
 		if (!is_array($vare_id[0]) && (is_int($vare_id[0]) || is_numeric($vare_id[0]))) {
 			if ($r = db_fetch_array(db_select("select id,varenr,samlevare,salgspris from varer where id = '$vare_id[0]'", __FILE__ . " linje " . __LINE__))) {
-				$varenr[0] = $r['varenr'];
+				$varenr[0] = $r['varenr']; // raw, as the user would type it; escaped where a query uses it (SST-1063)
 				// If a specific variant barcode is provided (from productLookup), use it so opret_ordrelinje can resolve the correct variant_id
 				if (isset($_GET['vsc']) && $_GET['vsc']) {
-					$varenr[0] = db_escape_string($_GET['vsc']);
+					$varenr[0] = $_GET['vsc'];
 				}
+				$lookupPick = array('item_id' => (int)$r['id'], 'variant_barcode' => (string)ifset($_GET, 'vsc', '')); // SST-1176
 				gendan_saet($id);
 			}
 		}
@@ -2092,7 +2102,9 @@ if ($b_submit) {
 			#      if ($x==0 && $posnr_ny[$x]) $posnr_ny[$x]*=100;  
 		}
 		$y = "vare" . $x;
-		$varenr[$x] = db_escape_string(trim(if_isset($_POST[$y])));
+		$varenrInput = trim((string)ifset($_POST, $y, ''));
+		$varenr[$x] = db_escape_string($varenrInput);
+		if (!$x) $varenr0Raw = $varenrInput; // SST-1063 opret_ordrelinje() escapes the item number itself
 		#    if (!$x && !$varenr[$x])$y="vare_".$x;
 		#    $varenr[$x]=db_escape_string(trim(if_isset($_POST[$y])));
 		$y = "dkan" . $x;
@@ -2196,7 +2208,7 @@ if ($b_submit) {
 		$procent[$x] = usdecimal(if_isset($_POST[$y]), 2);
 		if (($x > 0) && (!$procent[$x])) $procent[$x] = 100;
 		$y = "ialt" . $x;
-		$ialt[$x] = if_isset($_POST, NULL, $y);
+		$ialt[$x] = ifset($_POST, $y);
 		if (($godkend == "on") && ($status == 0)) {
 			# if ($vis_saet) $fakturadato = date("d-m-Y");
 			$leveres[$x] = $antal[$x];
@@ -2903,7 +2915,8 @@ if (($status < 3 || strstr($b_submit, "Kopi") || strstr($b_submit, "Kred")) && $
 					}
 				}
 				if ($i == 1) {
-					$varenr[0] = $tmp;
+					$varenr0Raw = $tmp;
+					$varenr[0] = db_escape_string($tmp);
 					if (!$antal[0]) $antal[0] = 1;
 				}
 			}
@@ -2948,7 +2961,8 @@ if (($status < 3 || strstr($b_submit, "Kopi") || strstr($b_submit, "Kred")) && $
 						$gs1match = db_fetch_array(db_select("SELECT id, beskrivelse FROM varer WHERE varenr = '$gs1varenr' OR varenr_alias = '$gs1varenr' OR stregkode = '$gs1varenr'", __FILE__ . " linje " . __LINE__));
 						if ($gs1match) {
 							// GTIN matched - use it and append any extra GS1 fields to the description
-							$varenr[0] = $gs1gtin;
+							$varenr0Raw = $gs1gtin;
+							$varenr[0] = $gs1varenr;
 							$exact_match_check = $gs1match;
 
 							// Prepare suffix for item description with GS1 field data
@@ -2997,10 +3011,10 @@ if (($status < 3 || strstr($b_submit, "Kopi") || strstr($b_submit, "Kred")) && $
 					$orderLineSaved = true;
 				} else {
 					// Create the orderlinje using opret_ordrelinje
-					$svar = opret_ordrelinje($id, "", $varenr[0], $antal[0], $beskrivelse[0], $pris[0], $rabat[0], $procent[0], $art, $momsfri[0], $posnr_ny[0], 0, $incl_moms, "", "", 0, "", "", "", $lager[0], __LINE__);
+					$svar = opret_ordrelinje($id, "", $varenr0Raw, $antal[0], $beskrivelse[0], $pris[0], $rabat[0], $procent[0], $art, $momsfri[0], $posnr_ny[0], 0, $incl_moms, "", "", 0, "", "", "", $lager[0], __LINE__);
 
 					// If the order is created with an error display
-					if (!is_numeric($svar)) print "<BODY onLoad=\"javascript:alert('$svar')\">";
+					if (!is_numeric($svar)) print "<BODY onLoad=\"javascript:alert(" . htmlspecialchars(jsString([html_entity_decode((string)$svar, ENT_QUOTES, $charset)]), ENT_QUOTES, 'UTF-8') . ")\">";
 
 					if (is_numeric($svar)) {
 						$orderLineSaved = true;
@@ -4014,8 +4028,11 @@ if ($status < 3 && isset($_GET['updateOrderCost']) && $_GET['updateOrderCost']) 
 
 ###########################################################################
 
-ordreside($id, $regnskab);
-function ordreside($id, $regnskab)
+ordreside($id, $regnskab, $lookupPick);
+/**
+ * @param array{item_id: int, variant_barcode: string} $lookupPick the item and variant picked in the item lookup (SST-1176)
+ */
+function ordreside($id, $regnskab, array $lookupPick = array())
 {
 	#  print "<!--Function ordreside start-->";
 	global $afd_lager, $art;
@@ -6842,7 +6859,7 @@ function ordreside($id, $regnskab)
 			$posnr[0] = $linjeantal + 1;
 			if ($varenr[0] && isset($_GET['vare_id']) || isset($_GET['varenr'])) { //20150407+20241229
 				$fokus = "dkan0"; #20150306 + value i dkan0
-				$lager[0] = (int)if_isset($_GET, NULL, 'lager', 0);
+				$lager[0] = (int)ifset($_GET, 'lager', 0);
 
 				if (isset($_GET['varenr'])) {
 					//+++++ Insert into varer table if not exist 
@@ -6860,19 +6877,20 @@ function ordreside($id, $regnskab)
 
 					#print "<input type=\"hidden\" name=\"indsat\" value=\"".$_GET['vare_id']."\">"; //For external file, this would be from?
 				} else {
-					$r = db_fetch_array(db_select("select * from varer where varenr='$varenr[0]' or varenr_alias='$varenr[0]' or stregkode='$varenr[0]'", __FILE__ . " linje " . __LINE__));
-					$beskrivelse[0] = $r['beskrivelse'];
-					$gruppe = $r['gruppe'];
-					$pris[0] = $r['salgspris'];
+					// SST-1176 a variant picked in the lookup is prefilled from its item, its text and its own price (orderLookupPrefill())
+					$prefill = orderLookupPrefill((int)ifset($lookupPick, 'item_id', 0), (string)ifset($lookupPick, 'variant_barcode', ''), (string)$varenr[0], (string)$art);
+					$beskrivelse[0] = $prefill['beskrivelse'];
+					$gruppe = $prefill['gruppe'];
+					$pris[0] = $prefill['pris'];
 					print "<input type=\"hidden\" name=\"indsat\" value=\"" . $_GET['vare_id'] . "\">";
 				}
 				if ($incl_moms || isset($_GET['moms'])) {
 					if (isset($_GET['varenr']) || isset($_GET['moms'])) {
 						//from external source
-					} else {
+					} elseif ($gruppe) { // SST-1176 no item found: no item group to look up and no price to add VAT to
 						$qtxt = "select box7 from grupper where art='VG' and kodenr='$gruppe' and box7='on' and fiscal_year = '$regnaar'";
 						if ($r = db_fetch_array(db_select($qtxt, __FILE__ . " linje " . __LINE__))) {
-							$momsfri[0] = $r2['box7'];
+							$momsfri[0] = $r['box7'];
 						} else {
 							$pris[0] += $pris[0] * $momssats / 100;
 						}
@@ -6898,7 +6916,7 @@ function ordreside($id, $regnskab)
 				}
 			}
 			if ($art != 'OT') { // ordrelinje til indtastning behøves ikke at vises ved 'Original tilbud' #20140716
-				$fast_db1 = if_isset(if_isset($fast_db, 0, 0), 0, 0);
+				$fast_db1 = ifset(ifset($fast_db, 0, 0), 0, 0);
 				// print "<tr class='ordrelinje'>\n";
 				print "<tr class='ordrelinje' data-line-id='$x'>\n";
 				#print "<td colspan = '2' valign = 'top'><input class = 'inputbox' type = 'text' style=\"text-align:right;width:50px;\" name=\"posn0\" value=\"$posnr[0]\"></td>\n";
@@ -6908,7 +6926,7 @@ function ordreside($id, $regnskab)
 				print "<td style='background:#f9f9f9;'></td>"; // Empty cell for input row
 				print "<td valign='top'><input class='inputbox' type='text' style='text-align:right;width:50px;' name='posn0' value='$posnr[0]'></td>\n";
 				if ($art == 'DK') print "<td valign = 'top'><input class = 'inputbox' readonly=\"readonly\" size=\"12\" name=\"vare0\" onfocus=\"document.forms[0].fokus.value=this.name;\"></td>\n";
-				else  print "<td valign = 'top'><input class = 'inputbox' style=\"padding:2px;\" type = 'text' size=\"12\" name=\"vare0\" onfocus=\"document.forms[0].fokus.value=this.name;\" value=\"" . $varenr[0] . "\"></td>\n"; #20180305
+				else  print "<td valign = 'top'><input class = 'inputbox' style=\"padding:2px;\" type = 'text' size=\"12\" name=\"vare0\" onfocus=\"document.forms[0].fokus.value=this.name;\" value=\"" . htmlspecialchars((string)$varenr[0], ENT_QUOTES, $charset) . "\"></td>\n"; #20180305
 				print "<td valign = 'top'><input class = 'inputbox' type = 'text' style=\"text-align:right;width:50px\" name=\"dkan0\" placeholder=\"$antal[0]\"></td>\n";
 				print "<td valign = 'top'><input class = 'inputbox' type = 'text' style=\"background: none repeat scroll 0 0 #e4e4ee\" readonly=\"readonly\" size=\"4px\"></td>\n"; #enhed0
 				//print "<td valign = 'top'><input class = 'inputbox' type = 'text' size=\"58\" name=\"beskrivelse0\" onfocus=\"document.forms[0].fokus.value=this.name;\"></td>\n";
@@ -6917,7 +6935,7 @@ function ordreside($id, $regnskab)
 					print "<input type=\"hidden\" name=\"lager[0]\" value=\"$lager[0]\">";
 					print "<input class = 'inputbox' type = 'text' style=\"text-align:right;width:35px\" name=\"lagr0\" placeholder=\"$lager[0]\"></td>\n";
 				}
-				print "<td valign = 'top'><textarea class=\"autosize inputbox ordreText comment\" id=\"comment\" rows=\"1\" cols=\"58\" name=\"beskrivelse0\" placeholder=\"" . $beskrivelse[0] . "\" onfocus=\"document.forms[0].fokus.value=this.name; var val=this.value; this.value=''; this.value= val;\"></textarea></td>\n"; #2013.11.27 Ændret til textarea, så hele texten vises #2013.11.29 indsat ny onfocus da chrome ikke satte curser efter tekst
+				print "<td valign = 'top'><textarea class=\"autosize inputbox ordreText comment\" id=\"comment\" rows=\"1\" cols=\"58\" name=\"beskrivelse0\" placeholder=\"" . htmlspecialchars((string)$beskrivelse[0], ENT_QUOTES, $charset, false) . "\" onfocus=\"document.forms[0].fokus.value=this.name; var val=this.value; this.value=''; this.value= val;\"></textarea></td>\n"; #2013.11.27 Ændret til textarea, så hele texten vises #2013.11.29 indsat ny onfocus da chrome ikke satte curser efter tekst
 				print "<td valign = 'top'><input class = 'inputbox' type = 'text' style=\"text-align:right\" size=\"10\" name=\"pris0\" placeholder=\"" . formatOrderUnitPrice($pris[0]) . "\"></td>\n";
 				print "<td valign = 'top'><input class = 'inputbox' type = 'text' style=\"text-align:right\" size=\"4\" name=\"raba0\">\n";
 				if ($procentfakt) print "</td><td valign = 'top'><input class = 'inputbox' type = 'text' style=\"text-align:right\" size=\"4\" name=\"proc0\" value=\"100,00\">\n";
@@ -7514,6 +7532,59 @@ function formatOrderUnitPrice($price)
 	}
 	$formatted = dkdecimal($price, 3);
 	return substr($formatted, -1) === '0' ? substr($formatted, 0, -1) : $formatted;
+}
+
+/**
+ * The new line's prefill for an item picked in the item lookup (SST-1176). A variant is picked by its barcode, which is
+ * only in variant_varer: the line gets the item's description with the variant's text and the variant's own price, as
+ * opret_ordrelinje() saves it on Gem (not on an item with a quantity discount, SST-959). Otherwise the item is looked up
+ * by number, alias or barcode in varer, as before. Nothing found gives an empty description, group 0 and no price.
+ *
+ * @param int    $itemId         varer.id of the picked item (0 when none)
+ * @param string $variantBarcode the picked variant's barcode, raw ('' when no variant was picked)
+ * @param string $varenr         the item number on the new line, raw
+ * @param string $art            the order's art ('DK' for a credit note gets no variant text, as in opret_ordrelinje())
+ * @return array{beskrivelse: string, gruppe: int, pris: float|string}
+ */
+function orderLookupPrefill(int $itemId, string $variantBarcode, string $varenr, string $art): array
+{
+	$variant = NULL;
+	if ($itemId && $variantBarcode !== '') {
+		$qVsc = db_escape_string(strtoupper($variantBarcode));
+		$qtxt = "select variant_type, variant_salgspris from variant_varer where vare_id = '$itemId' and upper(variant_stregkode) = '$qVsc'";
+		$variant = db_fetch_array(db_select($qtxt, __FILE__ . " linje " . __LINE__));
+	}
+	if ($variant) {
+		$r = db_fetch_array(db_select("select * from varer where id = '$itemId'", __FILE__ . " linje " . __LINE__));
+	} else {
+		$qVarenr = db_escape_string($varenr); // SST-1063 the picked item's number is raw
+		$r = db_fetch_array(db_select("select * from varer where varenr='$qVarenr' or varenr_alias='$qVarenr' or stregkode='$qVarenr'", __FILE__ . " linje " . __LINE__));
+	}
+	$prefill = array(
+		'beskrivelse' => (string)ifset($r, 'beskrivelse', ''),
+		'gruppe'      => (int)ifset($r, 'gruppe', 0),
+		'pris'        => ifset($r, 'salgspris', ''),
+	);
+	if ($variant && $r) {
+		$variantText = array();
+		foreach (explode(chr(9), (string)$variant['variant_type']) as $typeId) {
+			$qtxt = "select beskrivelse from variant_typer where id = '" . (int)$typeId . "'";
+			if ((int)$typeId && $rt = db_fetch_array(db_select($qtxt, __FILE__ . " linje " . __LINE__))) {
+				$variantText[] = $rt['beskrivelse'];
+			}
+		}
+		if ($art != 'DK' && $variantText) {
+			$prefill['beskrivelse'] .= ' ' . implode(' ', $variantText);
+		}
+		$mAntal = trim(explode(';', (string)$r['m_antal'])[0]);
+		if (!is_numeric($mAntal)) {
+			$mAntal = 0;
+		}
+		if ((float)$variant['variant_salgspris'] > 0 && !$mAntal) {
+			$prefill['pris'] = (float)$variant['variant_salgspris'];
+		}
+	}
+	return $prefill;
 }
 
 /**
