@@ -1,5 +1,5 @@
 <?php
-// --- includes/bilag.php --- ver 5.1.1 --- 2026-12-11 ---
+// --- includes/bilag.php --- ver 5.1.1 --- 2026-12-19 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -52,6 +52,7 @@
 //                 Indsæt removes only the inserted file's own .desc (bilagPoolOwnDesc()), not another .desc whose name starts the same way.
 // 20261210 CL/MMR SST-1080 vis_bilag keeps the voucher's own name for the copy in temp (also with ", $ or `), now that external FTP is fetched without a shell (SST-1052); the name in the frame's address is URL-encoded.
 // 20261211 CL/MMR SST-1080 A pool request for another kilde than the cash journal is refused (bilagPoolRefused(), 403) before anything changes; the pool's cash-journal key no longer reaches orders or Historik.
+// 20261219 CL/MMR SST-1092 Indsæt on a new journal line takes the line's id from its own insert (db_insert_id()), not from a lookup on voucher number, timestamp and journal, so two inserts in the same second never share a line.
 @session_start();
 $s_id=session_id();
 $css="../css/standard.css";
@@ -59,6 +60,7 @@ $css="../css/standard.css";
 $title="Kassebilag";
 include(__DIR__ . "/connect.php");
 require_once(__DIR__ . "/bilagFileFunc.php");
+require_once(__DIR__ . "/database/compatibility.php");
 // The key follows the kilde the page acts on; the voucher pool belongs to the cash journal (bilagPermissionKey()).
 $permission_key = bilagPermissionKey($_GET, $_POST);
 include(__DIR__ . "/online.php");
@@ -278,9 +280,12 @@ function upload_bilag($kilde_id,$kilde,$bilag_id,$bilag,$fokus,$filnavn,$funktio
 				if ($kilde=="kassekladde") {
 					if (!$bilag_id) {
 						$bilag = intval($bilag); // an empty or missing voucher number is 0, as before
-						db_modify("insert into kassekladde (bilag,beskrivelse,kladde_id) values ('$bilag','$tidspkt','" . intval($kilde_id) . "')",__FILE__ . " linje " . __LINE__);
-						$r=db_fetch_array(db_select("select id from kassekladde where bilag='$bilag' and beskrivelse='$tidspkt' and kladde_id='" . intval($kilde_id) . "'",__FILE__ . " linje " . __LINE__));
-						$bilag_id=$r['id'];
+						// The id comes from this insert itself (RETURNING id / LAST_INSERT_ID()): another new line with the same voucher number and second is never picked up.
+						$bilag_id = db_insert_id("insert into kassekladde (bilag,beskrivelse,kladde_id) values ('$bilag','$tidspkt','" . intval($kilde_id) . "')",__FILE__ . " linje " . __LINE__);
+						if (!$bilag_id) {
+							print "<BODY onLoad=\"javascript:alert('Bilaget er ikke gemt: kassekladdelinjen kunne ikke oprettes')\">\n";
+							return;
+						}
 					}
 					$undermappe="kladde_$kilde_id";
 					if (!file_exists("../".$nfs_mappe."/".$db."/".$mappe."/".$undermappe)) {

@@ -18,6 +18,35 @@ namespace BilagFileHandlingFixture {
 		public static string $box6 = 'on';
 		/** @var array<int, string[]> The command lists handed to ncftpRun(); no FTP server is contacted. */
 		public static array $ftp = array();
+		/** The id db_insert_id() returns when no journal table is kept ($lines null). */
+		public static int $insertId = 3;
+		/**
+		 * SST-1092: a small kassekladde table (id => bilag, beskrivelse, kladde_id, dokument), or null for the fixed answers.
+		 *
+		 * @var array<int, array{bilag: string, beskrivelse: string, kladde_id: string, dokument: string}>|null
+		 */
+		public static ?array $lines = null;
+		/** kladdeliste.bogfort of the journal: '-' = open, anything else = not open (the line's fields are not written). */
+		public static string $bogfort = '-';
+		/** date('U') while set, so two inserts fall in the same whole second. */
+		public static ?int $now = null;
+	}
+
+	function date($format, $timestamp = null)
+	{
+		if ($format === 'U' && State::$now !== null) return (string) State::$now;
+		return \date($format, $timestamp ?? \time());
+	}
+
+	/** Records the insert and returns the new line's own id, as RETURNING id / LAST_INSERT_ID() does. */
+	function db_insert_id($sql, $where, $global = false)
+	{
+		State::$writes[] = (string) $sql;
+		if (State::$lines === null) return State::$insertId;
+		if (!preg_match("/values \\('([^']*)','([^']*)','([^']*)'\\)/", (string) $sql, $v)) return 0;
+		$id = State::$lines ? max(array_keys(State::$lines)) + 1 : 1;
+		State::$lines[$id] = array('bilag' => $v[1], 'beskrivelse' => $v[2], 'kladde_id' => $v[3], 'dokument' => '');
+		return $id;
 	}
 
 	// Shell calls are recorded, never run.
@@ -43,8 +72,18 @@ namespace BilagFileHandlingFixture {
 			return array('box1' => 'ftp.example.invalid', 'box2' => 'ftpuser', 'box3' => 'ftpsecret', 'box4' => 'kassebilag', 'box5' => 'dokumenter', 'box6' => State::$box6, 'box7' => '');
 		}
 		if (strpos((string) $sql, 'max(bilag)') !== false) return array('bilag' => 0);
-		if (strpos((string) $sql, 'select bogfort') !== false) return array('bogfort' => '-');
+		if (strpos((string) $sql, 'select bogfort') !== false) return array('bogfort' => State::$bogfort);
+		if (State::$lines !== null && preg_match("/^select dokument from kassekladde where id='(\\d+)'/", (string) $sql, $m)) {
+			return isset(State::$lines[(int) $m[1]]) ? array('dokument' => State::$lines[(int) $m[1]]['dokument']) : false;
+		}
 		if (strpos((string) $sql, 'select dokument') !== false) return array('dokument' => '');
+		if (State::$lines !== null && strpos((string) $sql, 'select id from kassekladde') !== false) {
+			// The old lookup: the first line (no ORDER BY) with that voucher number, timestamp and journal.
+			foreach (State::$lines as $id => $line) {
+				if (strpos((string) $sql, "bilag='$line[bilag]'") !== false && strpos((string) $sql, "beskrivelse='$line[beskrivelse]'") !== false && strpos((string) $sql, "kladde_id='$line[kladde_id]'") !== false) return array('id' => $id);
+			}
+			return false;
+		}
 		if (strpos((string) $sql, 'select id from kassekladde') !== false) {
 			// Row 3 is found only by a lookup with the voucher number, timestamp and journal of the last insert.
 			$inserts = preg_grep('/^insert into kassekladde \\(bilag,beskrivelse,kladde_id\\)/', State::$writes);
@@ -54,7 +93,19 @@ namespace BilagFileHandlingFixture {
 		}
 		return array('bilag' => 0, 'transdate' => '2026-12-04', 'beskrivelse' => '', 'd_type' => 'F', 'debet' => 0, 'k_type' => 'F', 'kredit' => 0, 'faktura' => '', 'amount' => 0, 'kladde_id' => 9);
 	}
-	function db_modify($sql, $where) { State::$writes[] = (string) $sql; return true; }
+	function db_modify($sql, $where)
+	{
+		State::$writes[] = (string) $sql;
+		if (State::$lines === null) return true;
+		if (preg_match("/^insert into kassekladde \\(bilag,beskrivelse,kladde_id\\) values \\('([^']*)','([^']*)','([^']*)'\\)/", (string) $sql, $v)) {
+			$id = State::$lines ? max(array_keys(State::$lines)) + 1 : 1;
+			State::$lines[$id] = array('bilag' => $v[1], 'beskrivelse' => $v[2], 'kladde_id' => $v[3], 'dokument' => '');
+		} elseif (preg_match("/^update kassekladde set .*dokument='([^']*)' where id = '(\\d+)'$/", (string) $sql, $m) && isset(State::$lines[(int) $m[2]])) {
+			State::$lines[(int) $m[2]]['dokument'] = $m[1];
+			if (preg_match("/,beskrivelse='([^']*)',/", (string) $sql, $b)) State::$lines[(int) $m[2]]['beskrivelse'] = $b[1];
+		}
+		return true;
+	}
 	function db_escape_string($value) { return str_replace("'", "''", (string) $value); }
 	function findtekst($key, $language) { return 'tekst ' . $key; }
 	function dkdato($date) { return (string) $date; }
@@ -132,6 +183,7 @@ namespace {
 	 *                 The temp copy also clears hidden names and is not written when its name cannot be cleared or the folder is a link (SST-1080).
 	 *                 A read-only temp folder: no copy, nothing changed, no PHP warning (checked with a scoped handler, no @) (SST-1080).
 	 * 20261214 CL/MMR The read-only temp folder part runs only where chmod 0555 makes the folder unwritable; root in the CI container still writes there (SST-1080).
+ * 20261219 CL/MMR Indsæt on two new lines in the same journal, voucher number and second: each line gets its own file and dokument (SST-1092).
 	 */
 	final class bilagFileHandling extends TestCase
 	{
@@ -158,6 +210,10 @@ namespace {
 		{
 			State::$shell = State::$writes = State::$ftp = array();
 			State::$box6 = 'on';
+			State::$insertId = 3;
+			State::$lines = null;
+			State::$bogfort = '-';
+			State::$now = null;
 			$this->root = sys_get_temp_dir() . '/bilagFileHandling_' . bin2hex(random_bytes(4));
 			foreach (array('includes', 'documents/' . self::DB . '/pulje', 'documents/naboregnskab/pulje', 'temp/' . self::DB, 'outside') as $dir) {
 				mkdir($this->root . '/' . $dir, 0777, true);
@@ -638,6 +694,59 @@ namespace {
 			$this->assertStringContainsString("','9')", $inserts[0]);
 			$this->assertStringContainsString("dokument='faktura_2.pdf' where id = '3'", (string) end(State::$writes));
 			$this->assertCount(1, glob($this->root . '/documents/' . self::DB . '/bilag/kladde_9/bilag_3_*') ?: array());
+		}
+
+		/** @return array<string, array{string}> */
+		public static function journalStates(): array
+		{
+			return array('open journal' => array('-'), 'journal that is not open' => array('2026-12-01'));
+		}
+
+		/**
+		 * SST-1092: two Indsæt on new lines (bilag_id 0) in the same journal, with the same voucher number, in the same
+		 * whole second. Each line gets its own file and its own dokument, and the file is named after its own line.
+		 * In a journal that is not open the timestamp stays in beskrivelse, so the old lookup found the first line; in an
+		 * open journal the old lookup only failed when the two requests overlapped, so that case guards the normal flow.
+		 */
+		#[DataProvider('journalStates')]
+		public function testIndsaetOnTwoNewLinesInTheSameSecondKeepsEachFileOnItsOwnLine(string $bogfort): void
+		{
+			State::$lines = array();
+			State::$bogfort = $bogfort;
+			State::$now = 1766140000;
+			foreach (array('first.pdf', 'second.pdf') as $file) {
+				file_put_contents($this->pool($file), '%PDF-1.4 ' . $file);
+				$_POST = array('indsaet_bilag' => 'Indsæt', 'puljefil' => $file, 'bilag' => '0', 'dato' => '19-12-2026', 'csrf_token' => 'synthetic-token');
+				$this->runPage(function () {
+					\BilagFileHandlingFixture\upload_bilag(9, 'kassekladde', 0, '0', '', '', 'gennemse', 'documents', bilagPostedFields($_POST));
+				});
+			}
+			$this->assertCount(2, State::$lines);
+			$this->assertSame('first.pdf', State::$lines[1]['dokument']);
+			$this->assertSame('second.pdf', State::$lines[2]['dokument']);
+			$folder = $this->root . '/documents/' . self::DB . '/bilag/kladde_9';
+			$first = glob($folder . '/bilag_1_*') ?: array();
+			$second = glob($folder . '/bilag_2_*') ?: array();
+			$this->assertCount(1, $first);
+			$this->assertCount(1, $second);
+			$this->assertSame('%PDF-1.4 first.pdf', file_get_contents($first[0]));
+			$this->assertSame('%PDF-1.4 second.pdf', file_get_contents($second[0]));
+			$this->assertSame(array(), preg_grep('/^select id from kassekladde/', State::$writes), 'no lookup query is written');
+		}
+
+		/** A new line whose insert returns no id gets no file and no dokument. */
+		public function testIndsaetStopsWhenTheNewLineGetsNoId(): void
+		{
+			State::$insertId = 0;
+			file_put_contents($this->pool('faktura_2.pdf'), '%PDF-1.4');
+			$_POST = array('indsaet_bilag' => 'Indsæt', 'puljefil' => 'faktura_2.pdf', 'bilag' => '0', 'csrf_token' => 'synthetic-token');
+			$output = $this->runPage(function () {
+				\BilagFileHandlingFixture\upload_bilag(9, 'kassekladde', 0, '0', '', '', 'gennemse', 'documents', bilagPostedFields($_POST));
+			});
+			$this->assertStringContainsString('kassekladdelinjen kunne ikke oprettes', $output);
+			$this->assertSame(array(), glob($this->root . '/documents/' . self::DB . '/bilag/kladde_9/bilag_*') ?: array());
+			$this->assertSame(array(), preg_grep('/^update kassekladde/', State::$writes));
+			$this->assertFileExists($this->pool('faktura_2.pdf'));
 		}
 
 		/** @return array<string, array{string[], string[]}> */
