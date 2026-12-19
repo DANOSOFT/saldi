@@ -6,7 +6,7 @@ use PHPUnit\Framework\Attributes\RunTestsInSeparateProcesses;
 use PHPUnit\Framework\TestCase;
 
 /**
- * SST-841: the rentalperiod payment-column block at the end of includes/betweenUpdates.php (payment_id, payment_url).
+ * SST-841: the rentalperiod payment-column block in includes/betweenUpdates.php (payment_id, payment_url).
  * Review on PR #969: MySQL 8.0 returns information_schema columns in upper case (COLUMN_NAME) unless the query names
  * them, so the block saw both columns as missing on every login and "ALTER TABLE ... ADD COLUMN" failed with
  * "Duplicate column name". The database functions are doubles (rentalPaymentColumnsDb) that answer like MySQL 8.0
@@ -86,7 +86,9 @@ final class rentalPaymentColumnsMigration extends TestCase
         $src = (string)file_get_contents(__DIR__ . '/../../includes/betweenUpdates.php');
         $start = strpos($src, '// 20261029 CL/MMR SST-841: rentalperiod.payment_id and payment_url hold');
         self::assertNotFalse($start, 'the rentalperiod block is in includes/betweenUpdates.php');
-        $block = substr($src, $start, strrpos($src, '?>') - $start);
+        $end = strpos($src, '// 20261210 CL/MMR A company the migration left without an Administrator', $start);
+        self::assertNotFalse($end, 'the next migration follows the rentalperiod block');
+        $block = substr($src, $start, $end - $start);
         (static function (string $block, string $db_type): void {
             $db = 'saldi_1';
             eval($block);

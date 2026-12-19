@@ -4,12 +4,12 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- debitor/orderIncludes/stockWarningLog.php --- 2026-05-18 ---
+// --- debitor/orderIncludes/stockWarningLog.php --- 2026-12-14 ---
+// 20261214 CDX/NTR Read the approval log provisioned by tenant setup and upgrades.
 
 if (!function_exists('render_stock_warning_log')) {
 function render_stock_warning_log($ordre_id, $headingLevel = 'h3')
 {
-	if (function_exists('_sw_ensure_log_table')) _sw_ensure_log_table();
 	$ordre_id = (int)$ordre_id;
 	if (!$ordre_id) return '';
 	$rows = array();

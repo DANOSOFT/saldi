@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- includes/signupIncludes/signupFunc.php --- ver 5.1.1 --- 2026-12-16 ---
+// --- includes/signupIncludes/signupFunc.php --- ver 5.1.1 --- 2026-12-17 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -62,6 +62,7 @@
 //                 with master's User-Agent and refusal pause, and an ended company is not found by either.
 // 20261214 CL/ASR The trial is 14 days unless the trial_days setting says otherwise (was 30), as the website says.
 // 20261216 CL/ASR The trial is 30 days again unless the trial_days setting says otherwise, as the rest of the web says (owner).
+// 20261217 CDX/NTR Drop a tenant on failed activation only when this activation created it.
 
 /** @var string $sqhost  from includes/connect.php */
 /** @var string $squser  from includes/connect.php */
@@ -1167,6 +1168,7 @@ if (!function_exists('signup_activate')) {
 		);
 		$db = $newDb; // db_select/db_modify(..., true) now mean "the master" (db_query_connection)
 		$ok = false;
+		$databaseCreated = false;
 		ob_start(); // the legacy setup prints progress/markup (formularimport.php); nothing of it belongs on this page
 		try {
 			// opret_build_tenant() reads the account and the company address from globals, as create_regnskab() sets them.
@@ -1177,7 +1179,7 @@ if (!function_exists('signup_activate')) {
 				$GLOBALS[$key] = $value;
 			}
 			$db_modify_fejl = false;
-			opret_build_tenant($sqhost, $squser, $sqpass, $newDb, db_escape_string($row['email']), $password, 'on');
+			opret_build_tenant($sqhost, $squser, $sqpass, $newDb, db_escape_string($row['email']), $password, 'on', $databaseCreated);
 			$ok = empty($db_modify_fejl);
 			if ($ok) {
 				// the user who logs in: e-mail as username, phone for later two-factor use
@@ -1194,9 +1196,11 @@ if (!function_exists('signup_activate')) {
 		if (!$ok) {
 			signup_log("activation $id failed while creating $newDb; rolling back");
 			$db_modify_fejl = false;
-			db_modify("DROP DATABASE IF EXISTS " . $newDb, __FILE__ . " linje " . __LINE__);
-			if ($db_modify_fejl) {
-				signup_log("LEFTOVER DATABASE $newDb from signup $id could not be dropped; drop it by hand");
+			if ($databaseCreated) {
+				db_modify("DROP DATABASE IF EXISTS " . $newDb, __FILE__ . " linje " . __LINE__);
+				if ($db_modify_fejl) {
+					signup_log("LEFTOVER DATABASE $newDb from signup $id could not be dropped; drop it by hand");
+				}
 			}
 			db_modify("DELETE FROM regnskab WHERE id = $regnskabId", __FILE__ . " linje " . __LINE__);
 			// A build that keeps failing for the same signup is not retried from the link forever.
