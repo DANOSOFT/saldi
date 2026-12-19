@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- mysale/mysale.php -----ver 5.1.1 ----2026-11-13--------------
+// --- mysale/mysale.php -----ver 5.1.1 ----2026-12-17--------------
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -45,6 +45,9 @@
 //                The password is skipped only for a session signed in as that customer of that regnskab (mySaleSignedInAs()), not for the same customer id at another shop.
 //                A temporary code signs in the customer number and regnskab of the recovery row it matches, not the regnskab of the file's last row or another customer with the same e-mail.
 // 20261113 CDX/NTR Align the file header with the release version and history conventions.
+// 20261217 CL/SS SST-816 A customer's logout returns to the link they came in on, which asks for the password again; staff still go to customer-number entry.
+//                The «Log af» form carries the link's id.
+// 20261217 CL/SS SST-816 With loggedout=1 (after a logout) a customer without a password sees «Du er logget ud.» instead of being signed straight back in.
 @session_start();
 $s_id=session_id();
 header('Cache-Control: no-store, private');
@@ -60,7 +63,7 @@ if (($_POST['action'] ?? '') === 'logout_customer') {
 	include(__DIR__ . '/../includes/connect.php');
 	mySaleRemoveCustomerSession($s_id);
 	setcookie('mylabel', '', time() - 3600, '/');
-	header('Location: mysale.php', true, 303);
+	header('Location: ' . mySaleLogoutTarget((bool)mySaleStaffLogin($s_id), $_POST['id'] ?? null), true, 303);
 	exit;
 }
 
@@ -100,7 +103,7 @@ if (!empty($_GET['id'])) {
 	if (empty($_SESSION['mySaleLogoutToken'])) {
 		$_SESSION['mySaleLogoutToken'] = bin2hex(random_bytes(32));
 	}
-	mySaleCustomerLogoutButton($_SESSION['mySaleLogoutToken']);
+	mySaleCustomerLogoutButton($_SESSION['mySaleLogoutToken'], $_GET['id']);
 }
 
 $menu = 'mySale';
@@ -292,6 +295,10 @@ if ($account && !$resetPW) {
 					$askPW = 1;
 					$_SESSION['mySaleDb'] = $_SESSION['mySaleAcId'] = $_SESSION['mySalePw'] = NULL;
 				}
+			} elseif (($_GET['loggedout'] ?? '') === '1') {
+				$askPW = 0;
+				mySaleLoggedOutNotice($id);
+				$editProfile = $showMySale = NULL;
 			} else {
 				$askPW = 0;
 				mySaleSignIn($_SESSION, $s_id, $accountId, $db);

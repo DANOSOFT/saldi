@@ -6,6 +6,11 @@
 //                Logout also clears the regnskab.
 // 20261210 CL/MMR SST-1045: mySaleBookingAccess() says whether Mit salg's payment link and confirmation mail may act on a booking for the session.
 //                 rental_booking_noted() and rental_booking_mysale_notes() come from includes/stdFunc/rentalBookingCustomer.php, loaded here.
+// 20261217 CL/SS SST-816 Logging out of a customer's own Mit salg link returns to that link (which asks for the password), not to the staff login.
+//                The logout form carries the link's id (mySaleInviteId()); mySaleLogoutTarget() sends staff to customer-number entry as before, everyone else back to the link.
+//                mySaleStaffLogin() is the staff-session check mySaleShopLookup() already made.
+// 20261217 CL/SS SST-816 A customer's logout lands on the link with loggedout=1, so the link does not sign a customer without a password straight back in.
+//                mySaleLoggedOutNotice() says so and links to the link again.
 
 require_once __DIR__ . '/../includes/stdFunc/rentalBookingCustomer.php';
 
@@ -62,12 +67,80 @@ function mySaleRemoveCustomerSession($sessionId) {
 	db_modify("DELETE FROM online WHERE session_id='$session' AND rettigheder='0' AND regnskabsaar='0'", __FILE__ . ' ' . __LINE__, true);
 }
 
-/** @return void */
-function mySaleCustomerLogoutButton($token) {
+/**
+ * The id of a customer's own Mit salg link (mysale.php?id=<hex>), or '' when $value is not one.
+ *
+ * @param mixed $value
+ * @return string
+ */
+function mySaleInviteId($value) {
+	return (is_string($value) && $value !== '' && strlen($value) <= 1000 && ctype_xdigit($value)) ? $value : '';
+}
+
+/**
+ * Where a Mit salg logout goes: staff (a Saldi login in this session) to customer-number entry, a customer back to the
+ * link they came in on, marked loggedout=1: it asks for the password again, or for a customer without one says they
+ * are logged out (mySaleLoggedOutNotice()). Without a link it is customer-number entry, as before.
+ *
+ * @param bool  $staff    Whether the session has a Saldi staff login (mySaleStaffLogin()).
+ * @param mixed $inviteId The link's id the logout form sent.
+ * @return string
+ */
+function mySaleLogoutTarget($staff, $inviteId) {
+	$id = mySaleInviteId($inviteId);
+	return (!$staff && $id !== '') ? 'mysale.php?id=' . $id . '&loggedout=1' : 'mysale.php';
+}
+
+/**
+ * What mysale.php shows a customer without a password who has just logged out: opening the link alone signs such a
+ * customer in, so after a logout the page says they are logged out and links to the link again instead.
+ *
+ * @param mixed $inviteId The link's id.
+ * @return void
+ */
+function mySaleLoggedOutNotice($inviteId) {
+	$id = mySaleInviteId($inviteId);
+	print "<center><p>" . htmlspecialchars(findtekst('9510|Du er logget ud.', 1), ENT_QUOTES, 'UTF-8') . "</p>";
+	if ($id !== '') {
+		print "<p><a href='mysale.php?id=$id'>" . htmlspecialchars(findtekst('9511|Åbn Mit salg igen', 1), ENT_QUOTES, 'UTF-8') . "</a></p>";
+	}
+	print "</center>";
+}
+
+/**
+ * The session's Saldi staff login from the master's online table, or false. Customer portal rows share the session_id
+ * but carry rights '0', and a login older than a day does not count.
+ *
+ * @param string $sessionId The PHP session id.
+ * @return array{db: string, rettigheder: string, logtime: string}|false
+ */
+function mySaleStaffLogin($sessionId) {
+	$session = db_escape_string($sessionId);
+	$q = db_select("SELECT db,rettigheder,logtime FROM online WHERE session_id='$session' AND rettigheder <> '0' ORDER BY logtime DESC LIMIT 1", __FILE__ . ' ' . __LINE__, true);
+	$login = db_fetch_array($q);
+	if (!$login || empty($login['db']) || empty($login['rettigheder']) || (int)$login['logtime'] < time() - 86400) {
+		return false;
+	}
+	return $login;
+}
+
+/**
+ * The «Log af» form. It posts the logout with its token, and the id of the link the page was opened with, so the
+ * logout can return a customer to it (mySaleLogoutTarget()).
+ *
+ * @param string $token    The session's logout token (mySaleLogoutToken).
+ * @param mixed  $inviteId The link's id the page was opened with; left out when it is not one (mySaleInviteId()).
+ * @return void
+ */
+function mySaleCustomerLogoutButton($token, $inviteId = null) {
+	$id = mySaleInviteId($inviteId);
 	?>
 	<form method="post" action="mysale.php" style="text-align:right;padding:12px;">
 		<input type="hidden" name="action" value="logout_customer">
 		<input type="hidden" name="logoutToken" value="<?= htmlspecialchars($token, ENT_QUOTES, 'UTF-8') ?>">
+<?php if ($id !== '') { ?>
+		<input type="hidden" name="id" value="<?= htmlspecialchars($id, ENT_QUOTES, 'UTF-8') ?>">
+<?php } ?>
 		<button type="submit" style="padding:10px 20px;cursor:pointer;"><?= 'Log af' ?></button>
 	</form>
 	<?php
@@ -81,13 +154,9 @@ function mySaleCustomerLogoutButton($token) {
 function mySaleShopLookup($sessionId, $customerNumber, $host, callable $connectTenant) {
 	$result = array('shop' => '', 'error' => '', 'redirect' => '');
 	$session = db_escape_string($sessionId);
-	// Customer portal rows share the session_id but carry rights='0'; skip them so a
-	// newer customer row cannot shadow the staff login (same filter as mysale.php).
-	$q = db_select("SELECT db,rettigheder,logtime FROM online WHERE session_id='$session' AND rettigheder <> '0' ORDER BY logtime DESC LIMIT 1", __FILE__ . ' ' . __LINE__, true);
-	$login = db_fetch_array($q);
-	// Customer portal sessions have rights='0'; they are not a Saldi staff login.
-	if (!$login || empty($login['db']) || empty($login['rettigheder'])
-		|| (int)$login['logtime'] < time() - 86400) {
+	// Customer portal rows share the session_id but carry rights='0', so a newer customer row cannot shadow the staff login.
+	$login = mySaleStaffLogin($sessionId);
+	if (!$login) {
 		$result['redirect'] = '../index/index.php';
 		return $result;
 	}
