@@ -1,5 +1,5 @@
 <?php
-// ---- includes/formEditorState.php --- ver 5.1.1 --- 2026.12.07 ---
+// ---- includes/formEditorState.php --- ver 5.1.1 --- 2026.12.17 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -30,6 +30,8 @@
 // 20261207 CL/LH A language name with a folder separator never reaches a logo file name (fe_logo_lang_ok()): fe_composite_logo() stamps nothing and fe_logo_ground() finds no background for it.
 //                A posted sprog of '../7/faktura' stamped this ledger's logo onto ledger 7's faktura_bg.pdf (Saul on PR #1199).
 //                fe_logo_stamp_lang() refuses such a prefix too, so one an earlier save left in fe_logo_meta.json is not stamped again when a background is uploaded or deleted.
+// 20261217 CL/MMR A language other than Dansk gets the logo on the background the print engine picks for it (SST-1108): the engine takes faktura_bg.pdf before english_bg.pdf, so where a group file exists the language gets its own stamped copy (english_faktura_bg.pdf, fe_logo_stamp_plan()).
+//                 Before, only english_bg.pdf was stamped, and an English invoice printed on faktura_bg.pdf with the Danish logo place or no logo.
 if (!function_exists('fe_state_get')):
 
 function fe_state_get(string $name): string
@@ -136,6 +138,7 @@ endif;
 // faktura_bg, 2 ordrer_bg, <=1 tilbud_bg; reminders, statements, inkasso and the pick-list mail read bg.pdf), a lower-case language
 // prefix first for a form language other than Dansk, then bg.pdf. Gem & aktivér stamps the logo onto bg.pdf and onto every one of
 // those files the user has, at one place for all documents (the LOGO row of every form of the language follows the form saved).
+// For another language a group file the user has under its Danish name gets a copy with the language prefix, which the engine takes first.
 // A user's own file under such a name is kept as fe_base_<name>.pdf and is the ground of the stamp; fe_logo_meta.json holds the
 // md5 of each stamp, so a file uploaded later under the name is recognised as the user's and becomes the new ground.
 if (!function_exists('fe_logo_prefix')):
@@ -257,17 +260,42 @@ function fe_logo_stamp_file(string $dir, string $name, string $ground, array $pl
 	}
 	@unlink($basePng); @unlink($logoRs); @unlink($compPng);
 }
-// Stamp every file of a language: its bg.pdf, and each group background the user has (or that already carries a stamp).
+/**
+ * The files of a language to stamp, each with the files whose user background is the ground, in the order to look.
+ *
+ * Its bg.pdf, and each group background the user has (or that already carries a stamp). For a language other than Dansk the
+ * print engine (includes/formfunk.php formularprint()) takes the Danish group file (faktura_bg.pdf) before the language's
+ * bg (english_bg.pdf), so where that group file exists the language gets its own copy (english_faktura_bg.pdf), which the
+ * engine takes first. Its ground follows the engine's order: the name itself, then the group file, the language's bg and bg.
+ *
+ * @return array<string, list<string>>  File name without .pdf => names (without .pdf) to take the user's background from,
+ *                                      first found wins; none found = a white page.
+ */
+function fe_logo_stamp_plan(string $dir, string $p, array $m): array {
+	if ($p === '') $plan = array('bg' => array('bg'));   // Dansk: the file itself or a white page, as before
+	else $plan = array($p . 'bg' => array($p . 'bg', 'bg'));
+	foreach (fe_logo_groups() as $g) {
+		$has = file_exists("$dir/$p$g.pdf") || isset($m['out']["$p$g.pdf"]);
+		if ($has || ($p !== '' && file_exists("$dir/$g.pdf"))) {
+			$plan[$p . $g] = ($p === '') ? array($g) : array($p . $g, $g, $p . 'bg', 'bg');
+		}
+	}
+	return $plan;
+}
+// The user's own background of the first of $names that has one (fe_logo_user_file()); '' for none.
+function fe_logo_user_file_of(string $dir, array $names, array $m): string {
+	foreach ($names as $n) {
+		$f = fe_logo_user_file($dir, (string) $n, $m);
+		if ($f !== '') return $f;
+	}
+	return '';
+}
+// Stamp every file of a language (fe_logo_stamp_plan()). The ground is looked up just before each stamp, so a file stamped
+// earlier in the loop (the language's bg) gives its kept copy, never the stamp.
 function fe_logo_stamp_lang(string $dir, string $p, array $place, array &$m): void {
 	if (!fe_logo_lang_ok($p)) return;   // a prefix an earlier save stored in fe_logo_meta.json (Codex on PR #1199)
-	$names = array($p . 'bg');
-	foreach (fe_logo_groups() as $g) {
-		if (file_exists("$dir/$p$g.pdf") || isset($m['out']["$p$g.pdf"])) $names[] = $p . $g;
-	}
-	foreach ($names as $n) {
-		$ground = fe_logo_user_file($dir, $n, $m);
-		if ($ground === '' && $p !== '' && $n === $p . 'bg') $ground = fe_logo_user_file($dir, 'bg', $m);
-		fe_logo_stamp_file($dir, $n, $ground, $place, $m);
+	foreach (fe_logo_stamp_plan($dir, $p, $m) as $n => $order) {
+		fe_logo_stamp_file($dir, $n, fe_logo_user_file_of($dir, $order, $m), $place, $m);
 	}
 }
 // After the first editor's meta: its ground copy is now fe_base_<name>.pdf (or not needed), so fe_logobase.pdf can go.
