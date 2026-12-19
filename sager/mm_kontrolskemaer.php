@@ -2,7 +2,7 @@
 	@session_start();	# Skal angives oeverst i filen??!!
 	$s_id=session_id();
 
-// ------ sager/mm_kontrolskemaer.php-------ver 5.1.0 ------2026-11-04------07:30---------
+// ------ sager/mm_kontrolskemaer.php-------ver 5.1.1 ------2026-12-18------07:30---------
 // LICENS
 //
 // Dette program er fri software. Du kan gendistribuere det og / eller
@@ -27,6 +27,7 @@
 // 20250130 migrate utf8_en-/decode() to mb_convert_encoding
 // 20261103 CL/MMR SD-799 The "by" labels, the task names and the search suggestion labels follow the user's language.
 // 20261104 LOE SST-940 Format datotid through datotidTilTekst(), so a text date cannot stop the report.
+// 20261218 CL/MMR SST-958 Missing or unknown funktion now opens Kontrolsedler (kontrolseddelskemaliste) instead of calling the undefined kontrolskemaliste().
 
 	$bg     = "nix";
 	$header = 'nix';
@@ -52,7 +53,7 @@
 	$nysort   = if_isset($_GET['nysort']);
 	$vis      = if_isset($_GET['vis']);
 	
-	if (!in_array($funktion, ['kontrolskemaliste', 'arbejdsseddelskemaliste', 'kontrolseddelskemaliste', 'vis_arbejdsseddel', 'vis_kontrolskema'], true)) $funktion = 'kontrolskemaliste';
+	if (!in_array($funktion, ['arbejdsseddelskemaliste', 'kontrolseddelskemaliste', 'vis_arbejdsseddel', 'vis_kontrolskema'], true)) $funktion = 'kontrolseddelskemaliste';
 	/*
 	if (!$funktion) {
 		($sag_id)?$funktion='':$funktion='kontrolskemaliste';  
