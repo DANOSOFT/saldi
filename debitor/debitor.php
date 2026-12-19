@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- debitor/debitor.php --- ver 5.1.1 --- 2026.12.18 ---
+// --- debitor/debitor.php --- ver 5.1.1 --- 2026.12.19 ---
 //                           LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -59,6 +59,7 @@
 // 20250415 LOE Updated some variables using if_isset and some clean up.
 // 20261110 CDX/ASR Route legacy CRM history before the debtor module gate.
 // 20261218 CDX/ASR Require an explicit booking licence for legacy booking navigation and view.
+// 20261219 CDX/ASR Resolve posted search selection before the booking licence guard and use ifset for edited lookups.
 
 if (strtolower((string) ($_GET['valg'] ?? '')) === 'historik') {
 	$crmLegacyTab = 'act';
@@ -105,10 +106,7 @@ $id = if_isset($_GET,NULL,'id');
 $returside=if_isset($_GET,NULL,'returside');
 
 
-$valg= strtolower(if_isset($_GET,NULL,'valg'));
-if ($valg === 'rental') {
-	require_booking_access(is_feature_licensed('booking'));
-}
+$valg = strtolower((string) ifset($_GET, 'valg', ''));
 // Route to separate files for historik and kommission
 if ($valg == 'historik') {
 	include('debitor_historik.php');
@@ -118,8 +116,17 @@ if ($valg == 'kommission') {
 	include('debitor_kommission.php');
 	exit;
 }
-// Default to debitor view
-if (!$valg || $valg == 'rental') $valg = $valg ? $valg : "debitor";
+// Search forms may override the view; check the final selection before reading its data.
+$search = ifset($_POST, 'search');
+if ($search) {
+	$valg = ifset($_POST, 'valg');
+}
+if (!$valg) {
+	$valg = 'debitor';
+}
+if ($valg === 'rental') {
+	require_booking_access(is_feature_licensed('booking'));
+}
 
 $sort = if_isset($_GET, NULL, 'sort');
 $start = if_isset($_GET, NULL, 'start');
@@ -185,12 +192,11 @@ db_modify("update grupper set box9='$sort' where art = 'DLV' and kode='$valg' an
 
 $tidspkt=date("U");
  
-if ($search = if_isset($_POST, NULL, 'search')) {
-	$find = if_isset($_POST, NULL, 'find');
-	$valg = if_isset($_POST, NULL, 'valg');
-	$sort = if_isset($_POST, NULL, 'sort');
-	$nysort = if_isset($_POST, NULL, 'nysort');
-	$firma = if_isset($_POST, NULL, 'firma');
+if ($search) {
+	$find = ifset($_POST, 'find');
+	$sort = ifset($_POST, 'sort');
+	$nysort = ifset($_POST, 'nysort');
+	$firma = ifset($_POST, 'firma');
 }
 
 

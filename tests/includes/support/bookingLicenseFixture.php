@@ -1,5 +1,6 @@
 <?php
 // 20261218 CDX/ASR Isolated licence readers and admin toggle fixture; no real database or credentials.
+// 20261219 CDX/ASR Model explicit-state writes and execute both admin AJAX controllers without a real database.
 
 error_reporting(E_ALL);
 set_error_handler(static function (int $severity, string $message, string $file, int $line): bool {
@@ -41,7 +42,7 @@ function db_select($sql, $location, $master = false)
         throw new RuntimeException('Unexpected fixture query: ' . $sql);
     }
     $rows = $fixtureRows;
-    if (preg_match("/regnskab_id = '?([0-9]+)'?/", $sql, $match)) {
+    if (preg_match("/regnskab_id = '?(-?[0-9]+)'?/", $sql, $match)) {
         $rows = array_filter($rows, static fn(array $row): bool => (int) $row['regnskab_id'] === (int) $match[1]);
     }
     if (preg_match("/feature_key = '([^']+)'/", $sql, $match)) {
@@ -62,11 +63,25 @@ function db_escape_string($value)
     return str_replace("'", "''", (string) $value);
 }
 
-/** @return void Record a toggle write without touching a database. */
+/** @return void Apply licence state to the in-memory rows without touching a database. */
 function db_modify($sql, $location, $master = false): void
 {
     $GLOBALS['fixtureWrites'][] = $sql;
     $GLOBALS['fixtureMasterWrites'][] = $master;
+    if (preg_match("/^INSERT INTO license_features \(regnskab_id, feature_key, enabled\) VALUES \((-?[0-9]+), '([^']+)', (true|false)\)/", $sql, $match)) {
+        $found = false;
+        foreach ($GLOBALS['fixtureRows'] as &$row) {
+            if ((int) $row['regnskab_id'] === (int) $match[1] && $row['feature_key'] === $match[2]) {
+                $row['enabled'] = $match[3] === 'true';
+                $found = true;
+                break;
+            }
+        }
+        unset($row);
+        if (!$found) {
+            $GLOBALS['fixtureRows'][] = array('regnskab_id' => (int) $match[1], 'feature_key' => $match[2], 'enabled' => $match[3] === 'true', 'expires_at' => null);
+        }
+    }
     if (str_starts_with($sql, 'CREATE TABLE')) {
         $GLOBALS['fixtureTableExists'] = true;
     }
@@ -98,9 +113,34 @@ if ($mode === 'runtime') {
 } elseif ($mode === 'assist') {
     require $root . '/includes/saldi_assist_context_token.php';
     $result = saldi_assist_licence_map(saldi_assist_licence_rows($db_id));
-} elseif ($mode === 'toggle') {
+} elseif ($mode === 'set') {
     require $root . '/includes/stdFunc/featureLicense.php';
-    $result = feature_license_toggle($db_id, $input['feature']);
+    $result = array();
+    foreach ($input['states'] as $enabled) {
+        $result[] = feature_license_set_enabled($db_id, $input['feature'], $enabled);
+    }
+} elseif ($mode === 'admin_set') {
+    require $root . '/includes/stdFunc/featureLicense.php';
+    function db_table_exists(string $table): bool
+    {
+        return $table === 'license_features';
+    }
+    $available_features = array('booking' => 'Booking', 'lager' => 'Lager', 'kreditor' => 'Kreditor');
+    $_SERVER['REQUEST_METHOD'] = 'POST';
+    $_GET['ajax_license_toggle'] = '1';
+    register_shutdown_function(static function (): void {
+        echo "\n" . json_encode(array('status' => http_response_code(), 'queries' => $GLOBALS['fixtureQueries'], 'writes' => $GLOBALS['fixtureWrites'], 'rows' => $GLOBALS['fixtureRows']));
+    });
+    $source = file_get_contents($root . '/admin/' . $input['panel'] . '.php');
+    $start = strpos($source, '// Handle AJAX License state update');
+    $end = strpos($source, '// Handle AJAX Invoice fetch', $start);
+    if ($start === false || $end === false) {
+        throw new RuntimeException('Licence AJAX controller not found.');
+    }
+    $controller = substr($source, $start, $end - $start);
+    // CLI has no HTTP request body; only the transport input is replaced, keeping validation and writes intact.
+    $controller = str_replace("file_get_contents('php://input')", "json_encode(\$GLOBALS['input']['request'])", $controller);
+    eval($controller);
 } elseif ($mode === 'schema') {
     require $root . '/includes/structure/licenseFeaturesSchema.php';
     $result = array(license_features_schema(), license_features_schema());
@@ -141,4 +181,4 @@ if ($mode === 'runtime') {
 } else {
     throw new RuntimeException('Unknown fixture mode');
 }
-echo json_encode(array('result' => $result, 'queries' => $fixtureQueries, 'writes' => $fixtureWrites, 'master_writes' => $fixtureMasterWrites), JSON_THROW_ON_ERROR);
+echo json_encode(array('result' => $result, 'queries' => $fixtureQueries, 'writes' => $fixtureWrites, 'master_writes' => $fixtureMasterWrites, 'rows' => $fixtureRows), JSON_THROW_ON_ERROR);
