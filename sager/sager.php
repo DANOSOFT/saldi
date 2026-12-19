@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- sager/sager.php --- ver 5.1.1 --- 2026-11-25 ---
+// --- sager/sager.php --- ver 5.1.1 --- 2026-12-18 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -59,6 +59,8 @@
 //                Without a user group with the create/edit-case right, the responsible query is skipped instead of failing in implode().
 // 20261120 CL/MMR MB-158 «funktion» only selects one of the page's own views; any other value shows the case list.
 // 20261125 CL/MMR MB-158 «kontrolskema» is not a view: its function is commented out, so the value shows the case list instead of a fatal error.
+// 20261218 CL/MMR SST-942 akkordliste(): a case or task without approved wage slips shows «Ingen akkordliste» instead of a blank page (min() on an unset date list).
+//                 The case and task ids are read as integers before they reach the queries.
 
 @session_start();	# Skal angives oeverst i filen??!!
 $s_id=session_id();
@@ -3850,16 +3852,16 @@ function akkordliste() {
 	global $regnaar;
 	global $sprog_id;
 
-	$id=if_isset($_GET['sag_id']);
-	$opg_id=if_isset($_POST['opg_id'])*1;
-	$opg_id2=if_isset($_POST['opg_id2'])*1;
+	$id = (int)ifset($_GET, 'sag_id', 0);
+	$opg_id = (int)ifset($_POST, 'opg_id', 0);
+	$opg_id2 = (int)ifset($_POST, 'opg_id2', 0);
 	if ($opg_id == $opg_id2) $opg_id2 = '0';
 	if ($opg_id == '0') $opg_id2 = '0';
 	$akkordfraSoeg=if_isset($_POST['akkordfraSoeg']);
 	$akkordtilSoeg=if_isset($_POST['akkordtilSoeg']);
 	if (!$akkordfraSoeg) $akkordfraSoeg=if_isset($_GET['akkordfraSoeg']);
 	if (!$akkordtilSoeg) $akkordtilSoeg=if_isset($_GET['akkordtilSoeg']);
-	if (!$opg_id) $opg_id=if_isset($_GET['opg_id']);
+	if (!$opg_id) $opg_id = (int)ifset($_GET, 'opg_id', 0);
 	//echo "sag_id: $id<br>";
 	//echo "opg_id: $opg_id<br>";
 	//echo "opg_id2: $opg_id2<br>";
@@ -3934,6 +3936,7 @@ function akkordliste() {
 	
 	// Start og slut dato på lønsedler i sagen
 	$z=0;
+	$loendate = $nummerAll = $artAll = array();
 	$q = db_select("SELECT * FROM loen WHERE sag_id = '$id' AND godkendt >= '1' AND afvist = '' $where ORDER BY id",__FILE__ . " linje " . __LINE__);
 	while ($r = db_fetch_array($q)) {
 		//$loen_id[$y]=$r['id'];
@@ -3942,17 +3945,22 @@ function akkordliste() {
 		$artAll[$z]=$r['art'];
 		$z++;
 	}
-	$akkordfra1=dkdato(min($loendate));
-	$akkordtil1=dkdato(max($loendate));
-	$akkordfra2=dkdato(min($loendate));
-	$akkordtil2=dkdato(max($loendate));
+	// Uden godkendte lønsedler er der intet datointerval, og siden viser «Ingen akkordliste»
+	$akkordfra1 = $akkordtil1 = $akkordfra2 = $akkordtil2 = '';
+	if ($loendate) {
+		$akkordfra1=dkdato(min($loendate));
+		$akkordtil1=dkdato(max($loendate));
+		$akkordfra2=dkdato(min($loendate));
+		$akkordtil2=dkdato(max($loendate));
+	}
 	
 	if ($akkordfraSoeg!=NULL) $akkordfra2=$akkordfraSoeg; // Sætter minDate i Datepicker (Til)
 	if ($akkordtilSoeg!=NULL) $akkordtil1=$akkordtilSoeg; // Sætter maxDate i Datepicker (Fra)
 	
 	$uniqueLoendate = array_values(array_unique($loendate)); // Her fjernes dato-duplikater og der sættes nye keys i array
 	
-	$uniqueDateString = NULL;
+	$uniqueDateString = '';
+	$newUniqueLoendate = array();
 	for ($x=0;$x<count($uniqueLoendate);$x++) {
 		$newUniqueLoendate[$x] = str_replace('-', '/', $uniqueLoendate[$x]); // Her ændres datoformat fra '2017-04-05' til '2017/04/05'
 		$uniqueDateString .= $newUniqueLoendate[$x].","; // Datoer sættes i en streng delt med ','
@@ -4054,6 +4062,7 @@ function akkordliste() {
 		}
 	}
 	// Her hentes 'nr' og 'beskrivelse' fra opgaver til visning på akkordliste
+	$opg_nr = $opg_beskrivelse = $opg_nr2 = $opg_beskrivelse2 = '';
 	if ($opg_id) {
 		$r=db_fetch_array(db_select("SELECT * FROM opgaver WHERE assign_to = 'sager' AND id = '$opg_id'",__FILE__ . " linje " . __LINE__));
 		$opg_nr=$r['nr'];
