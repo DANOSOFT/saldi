@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- tests/characterization/bank_integration/EnableBankingBackendTest.test.php --- ver 5.1.1 --- 2026-12-18 ---
+// --- tests/characterization/bank_integration/EnableBankingBackendTest.test.php --- ver 5.1.1 --- 2026-12-19 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -50,6 +50,7 @@
 //                Switching the company on says "henter igen" only with an account in use, and survives a failing lookup; disconnect also clears last_error.
 // 20261210 CL/LH Posting without a journal note passes the note as run_bogfor_page.php's 6th argument (master's 4th is the session save path).
 // 20261218 LOE SST-1158 Reference lines the bank no longer sends in a complete fetch move from Nye to review (not_seen) or get the not_seen_at hint when already imported; a continuity restart uses the completed attempt's references only, and a failed run marks nothing.
+// 20261219 LOE SST-1158 (review) The new tests set import_from to the booking day when yesterday is before the 1st; restore and "Flyt til Nye" for not_seen, and the empty-answer guard, are covered.
 
 use PHPUnit\Framework\TestCase;
 
@@ -557,6 +558,79 @@ final class EnableBankingBackendTest extends TestCase
         $this->assertNull($this->line('fixture-imported')['not_seen_at']);
     }
 
+    /** @return void */
+    public function test_a_skipped_not_seen_line_is_restored_to_review_and_can_be_moved_to_new(): void
+    {
+        [$early, $late] = $this->twoReferenceLines('fixture-restore', 'fixture-kept', date('Y-m-d', strtotime('-1 day')));
+        $this->assertSame('ok', ebSyncAccount($this->accountId, 'schedule', [], $this->client([$this->step(['transactions' => [$early, $late], 'continuation_key' => null])]))['status']);
+        $this->assertSame('ok', ebSyncAccount($this->accountId, 'schedule', [], $this->client([$this->step(['transactions' => [$late], 'continuation_key' => null])]))['status']);
+        $row = $this->line('fixture-restore');
+        $this->assertSame('review', $row['review_state']);
+        $this->assertSame('not_seen', $row['review_reason']);
+        ebTransactionAction((int)$row['id'], 'ignore', 'chartest');
+        $result = ebTransactionAction((int)$row['id'], 'restore', 'chartest');
+        $this->assertSame('Posteringen ligger nu under Til gennemsyn.', $result['message']);
+        $row = $this->line('fixture-restore');
+        $this->assertSame('review', $row['review_state']);
+        $this->assertSame('not_seen', $row['review_reason']);
+        // "Flyt til Nye" is allowed for a not_seen line; not_seen_at marks the override, so the next fetch does not flag it again.
+        ebTransactionAction((int)$row['id'], 'import', 'chartest');
+        $row = $this->line('fixture-restore');
+        $this->assertSame('pending', $row['review_state']);
+        $this->assertNull($row['review_reason']);
+        $this->assertNotNull($row['not_seen_at']);
+        $this->assertSame('ok', ebSyncAccount($this->accountId, 'schedule', [], $this->client([$this->step(['transactions' => [$late], 'continuation_key' => null])]))['status']);
+        $row = $this->line('fixture-restore');
+        $this->assertSame('pending', $row['review_state']);
+        $this->assertNotNull($row['not_seen_at']);
+        // Skip and restore keeps the override; a failed pick's reason does not remove it either.
+        ebTransactionAction((int)$row['id'], 'ignore', 'chartest');
+        ebTransactionAction((int)$row['id'], 'restore', 'chartest');
+        $this->assertSame('pending', $this->line('fixture-restore')['review_state']);
+        $this->assertNotNull($this->line('fixture-restore')['not_seen_at']);
+        ebUpdate('bank_transactions', (int)$row['id'], ['review_reason' => 'outside_fiscal_year']);
+        $this->assertSame('ok', ebSyncAccount($this->accountId, 'schedule', [], $this->client([$this->step(['transactions' => [$late], 'continuation_key' => null])]))['status']);
+        $row = $this->line('fixture-restore');
+        $this->assertSame('pending', $row['review_state']);
+        $this->assertSame('outside_fiscal_year', $row['review_reason']);
+        // The bank sends the line again: the override mark is cleared with the rest of the fetch.
+        $early['remittance_information'] = ['Betaling', 'oktober rettet'];
+        $this->assertSame('ok', ebSyncAccount($this->accountId, 'schedule', [], $this->client([$this->step(['transactions' => [$early, $late], 'continuation_key' => null])]))['status']);
+        $row = $this->line('fixture-restore');
+        $this->assertSame('pending', $row['review_state']);
+        $this->assertNull($row['not_seen_at']);
+    }
+
+    /** @return void */
+    public function test_the_not_seen_mark_is_kept_once_and_cleared_by_reimport(): void
+    {
+        [$early, $late] = $this->twoReferenceLines('fixture-mark', 'fixture-mark-kept', date('Y-m-d', strtotime('-1 day')));
+        $this->assertSame('ok', ebSyncAccount($this->accountId, 'schedule', [], $this->client([$this->step(['transactions' => [$early, $late], 'continuation_key' => null])]))['status']);
+        $this->assertSame(2, $this->importPending()['imported']);
+        $this->assertSame('ok', ebSyncAccount($this->accountId, 'schedule', [], $this->client([$this->step(['transactions' => [$late], 'continuation_key' => null])]))['status']);
+        $row = $this->line('fixture-mark');
+        $this->assertNotNull($row['not_seen_at']);
+        // A later fetch does not move the mark.
+        ebUpdate('bank_transactions', (int)$row['id'], ['not_seen_at' => '2020-01-01 00:00:00']);
+        $this->assertSame('ok', ebSyncAccount($this->accountId, 'schedule', [], $this->client([$this->step(['transactions' => [$late], 'continuation_key' => null])]))['status']);
+        $this->assertSame('2020-01-01 00:00:00', $this->line('fixture-mark')['not_seen_at']);
+        // Reimport (the journal line was deleted) clears the mark.
+        $link = ebRow('SELECT * FROM bank_import_links WHERE transaction_id=' . (int)$row['id']);
+        ebUpdate('bank_import_links', (int)$link['id'], ['disposition' => 'deleted']);
+        ebTransactionAction((int)$row['id'], 'reimport', 'chartest');
+        $this->assertNull($this->line('fixture-mark')['not_seen_at']);
+    }
+
+    /** @return void */
+    public function test_a_successful_empty_answer_marks_no_line(): void
+    {
+        [$early, $late] = $this->twoReferenceLines('fixture-empty-a', 'fixture-empty-b', date('Y-m-d', strtotime('-1 day')));
+        $this->assertSame('ok', ebSyncAccount($this->accountId, 'schedule', [], $this->client([$this->step(['transactions' => [$early, $late], 'continuation_key' => null])]))['status']);
+        $this->assertSame('ok', ebSyncAccount($this->accountId, 'schedule', [], $this->client([$this->step(['transactions' => [], 'continuation_key' => null])]))['status']);
+        $this->assertSame('pending', $this->line('fixture-empty-a')['review_state']);
+        $this->assertSame('pending', $this->line('fixture-empty-b')['review_state']);
+    }
+
     /** @return array<string, string> The reference line with the given entry reference and booking date. */
     private function line(string $reference): array
     {
@@ -569,6 +643,8 @@ final class EnableBankingBackendTest extends TestCase
     /** @return array{0: array<string, mixed>, 1: array<string, mixed>} Two lines on the same day with distinct references. */
     private function twoReferenceLines(string $first, string $second, string $day): array
     {
+        // Yesterday is before the fixture's start date on the 1st of a month; the older tests do the same.
+        ebUpdate('bank_accounts', $this->accountId, ['import_from' => min(date('Y-m-01'), $day)]);
         $raw = $this->page()['transactions'];
         $one = $raw[0];
         $two = $raw[1];

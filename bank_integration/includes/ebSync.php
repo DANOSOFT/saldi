@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- bank_integration/includes/ebSync.php --- ver 5.1.1 --- 2026-12-18 ---
+// --- bank_integration/includes/ebSync.php --- ver 5.1.1 --- 2026-12-19 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -32,6 +32,7 @@
 // 20261117 CL/LH ebSyncAccount($onlyIfDue): the worker re-checks under the lease that the account is still due.
 // 20261118 CL/LH ebSyncAccount() returns the run's new_count, and reason 'cooldown' with last_manual_at when only the 5-minute Hent nu limit refused it.
 // 20261218 LOE SST-1158 The references of the completed attempt are passed to ebMarkMissingReferences() after a window without error or page cap; a continuation restart drops the first attempt's set.
+// 20261219 LOE SST-1158 (review) A successful but empty answer (no booked line) marks nothing; an empty page cannot move every line in the window to review.
 
 require_once __DIR__ . '/ebClient.php';
 require_once __DIR__ . '/ebJournal.php';
@@ -167,7 +168,7 @@ function ebSyncAccount(int $accountId, string $trigger, array $psuHeaders = [], 
                 ebAddSyncCounts($stats, ebPersistTransactionsChecked($accountId, $refs, [], $runId, $owner, (int)$account['connection_id']));
                 foreach ($refs as $n) {
                     if ($n['status'] === 'BOOK' && $n['entry_reference'] !== null && $n['entry_reference'] !== '') {
-                        $seenRefs[] = 'r:' . hash('sha256', $n['entry_reference']);
+                        $seenRefs[] = ebReferenceKey($n['entry_reference']);
                     }
                 }
                 $key = $page['continuation_key'];
@@ -177,7 +178,10 @@ function ebSyncAccount(int $accountId, string $trigger, array $psuHeaders = [], 
             }
             ebAddSyncCounts($stats, ebPersistTransactionsChecked($accountId, [], $buffer, $runId, $owner, (int)$account['connection_id']));
             // The whole window was fetched with no error and no page cap: the references of this attempt decide which lines the bank no longer sends.
-            ebMarkMissingReferences($accountId, $from, $to, $seenRefs, $owner, (int)$account['connection_id']);
+            // A successful but empty answer (no booked line at all) marks nothing: it is more likely a bank-side hiccup than every line gone.
+            if ($seenRefs !== [] || $buffer !== []) {
+                ebMarkMissingReferences($accountId, $from, $to, $seenRefs, $owner, (int)$account['connection_id']);
+            }
             $fields = ['fetched_through' => $to, 'last_fetch_at' => ebNow(), 'fail_count' => 0,
                 'last_error_code' => null, 'last_error' => null, 'updated_at' => ebNow()];
             if ($trigger !== 'manual' || $account['next_fetch_at'] === null || $account['next_fetch_at'] <= ebNow()) {
