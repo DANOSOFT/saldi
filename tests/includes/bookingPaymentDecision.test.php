@@ -3,6 +3,8 @@ declare(strict_types=1);
 
 use PHPUnit\Framework\TestCase;
 
+// booking_payment_decision() reads the booking through ifset() (SST-913)
+require_once __DIR__ . '/../../includes/std_func.php';
 require_once __DIR__ . '/../../includes/vibrantPayment.php';
 
 /**

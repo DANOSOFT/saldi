@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- includes/betweenUpdates.php --- ver 5.1.1 --- 2026.12.10
+// --- includes/betweenUpdates.php --- ver 5.1.1 --- 2026.12.17
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -85,6 +85,9 @@
 // 20261124 CL/ASR The CRM's tables and columns are made by one login at a time (crm_ensure_schema() takes a lock); two first logins after a deploy ran the same ALTER and the second stopped on "already exists".
 //                 A login that finds them all takes no lock and runs no step (crm_schema_complete(): one look at the columns, one at the index).
 // 20261210 CL/MMR A company the roles migration left without an Administrator gets one once (perm_ensure_an_administrator(), flag permissions/admin_fallback).
+// 20261203 CL/MMR SST-913: rentalperiod.payment_amount (the amount the bound payment link charges), as the last entry.
+// 20261203 CL/MMR SST-913 Codex round 17: the payment_amount entry reads the column names through ifset().
+// 20261217 CL/MMR SST-913 (master merge): the payment_amount entry stays the last entry, after the administrator fallback and SD-816 entries.
 
 /**
  * Injected by includes/connect.php via the entry page that includes this file:
@@ -1083,6 +1086,45 @@ if (perm_tables_ready() && !db_fetch_array(db_select($qtxt, __FILE__ . " linje "
 if (isset($GLOBALS['db'], $GLOBALS['sqdb'])) {
 	include_once(__DIR__ . '/structure/partnerPanelSchema.php');
 	partner_panel_schema();
+}
+
+// 20261203 CL/MMR SST-913: rentalperiod.payment_amount is the amount in øre the bound payment link charges, written with the
+// binding (booking_bind_payment_link()), so a booking is only invoiced for exactly that amount, also when the order is changed
+// after the link was made. Only accounts with the rental module get it; added the same way as payment_id/payment_url above:
+// PostgreSQL with IF NOT EXISTS, MySQL under a per-database lock that reads the columns again while holding it.
+if (isset($db) && is_string($db) && $db !== '') {
+	$rentalAmountMysql = in_array($db_type, ['mysql', 'mysqli'], true);
+	$rentalAmountSchema = $rentalAmountMysql ? "table_schema = DATABASE()" : "table_schema = current_schema()";
+	$rentalAmountQuery = "SELECT column_name AS column_name FROM information_schema.columns WHERE $rentalAmountSchema AND table_name = 'rentalperiod'";
+	$rentalAmountColumns = array();
+	$q = db_select($rentalAmountQuery, __FILE__ . " linje " . __LINE__);
+	while ($q && $r = db_fetch_array($q)) {
+		$rentalAmountColumns[] = ifset($r, 'column_name');
+	}
+	// No columns: the account has no rentalperiod table (no rental module)
+	if ($rentalAmountColumns && !in_array('payment_amount', $rentalAmountColumns, true)) {
+		if (!$rentalAmountMysql) {
+			db_modify("ALTER TABLE rentalperiod ADD COLUMN IF NOT EXISTS payment_amount integer", __FILE__ . " linje " . __LINE__);
+		} else {
+			$rentalAmountLock = "CONCAT('saldi:rental_payment:', MD5(DATABASE()))";
+			$rentalAmountLocked = db_fetch_array(db_select("SELECT GET_LOCK($rentalAmountLock, 30) AS acquired", __FILE__ . " linje " . __LINE__));
+			if ((int)ifset($rentalAmountLocked, 'acquired', 0) === 1) {
+				try {
+					// Another login may have added it while this one waited for the lock.
+					$rentalAmountColumns = array();
+					$q = db_select($rentalAmountQuery, __FILE__ . " linje " . __LINE__);
+					while ($q && $r = db_fetch_array($q)) {
+						$rentalAmountColumns[] = ifset($r, 'column_name');
+					}
+					if (!in_array('payment_amount', $rentalAmountColumns, true)) {
+						db_modify("ALTER TABLE rentalperiod ADD COLUMN payment_amount integer", __FILE__ . " linje " . __LINE__);
+					}
+				} finally {
+					db_select("SELECT RELEASE_LOCK($rentalAmountLock)", __FILE__ . " linje " . __LINE__);
+				}
+			}
+		}
+	}
 }
 
 ?>
