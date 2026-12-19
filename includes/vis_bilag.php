@@ -1,5 +1,5 @@
 <?php
-// ----------finans/importer.php---- ver 5.1.1 --- 2026-11-13 ---
+// --- includes/vis_bilag.php --- ver 5.1.1 --- 2026-12-10 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -23,6 +23,9 @@
 // 20260916 SS Declared $permission_key (roles & permissions, phase 3)
 // 20261018 SS Review 2 (PR #803): key by the attachment's module instead of 'any'; the ledger comes from the session, not ?db=. kilde limited to kassekladde/ordrer/historik (a table name in the queries), ids cast, file name basename.
 // 20261113 CDX/NTR Align the file header with the release version and history conventions.
+// 20261210 CL/MMR SST-1080 The attachment list encodes each file name in its open and Delete links and escapes the shown name, so a name with " or other special characters opens the file; header names this file.
+//                 The list and Delete use the stored name exactly (no trim; trim only spots an empty entry), and Delete keeps the other names as stored.
+//                 Delete all removes only this entry's stored files (doc_<id> / bilag_<id> or that name followed by _), not those of an entry whose id starts the same (9015 and 90150).
 @session_start();
 $s_id=session_id();
 $css="../css/standard.css";
@@ -186,12 +189,15 @@ if (count($filnavn_array) > 0 && $filnavn_array[0] != '') {
     print "<tr><th>Filename</th><th>Action</th></tr>";
     
     foreach ($filnavn_array as $filnavn) {
-        $filnavn = trim($filnavn);
-        if ($filnavn != '') {
+        // The stored name is used exactly (also with a leading or trailing space); trim only spots an empty entry.
+        if (trim($filnavn) !== '') {
+            // The name is one path segment in the open link and a query value in the Delete link.
+            $openUrl = "../temp/" . rawurlencode($db) . "/" . rawurlencode($filnavn);
+            $deleteUrl = "vis_bilag.php?slet=ok&kilde=$kilde&kilde_id=$kilde_id&bilag_id=$bilag_id&db=" . rawurlencode($db) . "&filnavn=" . rawurlencode($filnavn);
             print "<tr>";
-            print "<td><a href=\"../temp/$db/$filnavn\" target=\"_blank\">$filnavn</a></td>";
+            print "<td><a href=\"" . htmlspecialchars($openUrl, ENT_QUOTES) . "\" target=\"_blank\">" . htmlspecialchars($filnavn, ENT_QUOTES) . "</a></td>";
             print "<td><a onclick=\"return confirm('Delete this file?');\" ";
-            print "href=\"vis_bilag.php?slet=ok&kilde=$kilde&kilde_id=$kilde_id&bilag_id=$bilag_id&db=$db&filnavn=$filnavn\">";
+            print "href=\"" . htmlspecialchars($deleteUrl, ENT_QUOTES) . "\">";
             print "Delete</a></td>";
             print "</tr>";
         }
@@ -248,16 +254,13 @@ function slet_bilag($bilag_id, $filnavn, $kilde_id, $kilde, $slet_alle = false){
             // Local storage - delete all files matching pattern
             $dir = "../" . $nfs_mappe . "/" . $db . "/" . $mappe . "/" . $undermappe . "/";
             if (is_dir($dir)) {
+                // This entry's files are named <prefix><id> (one file) or <prefix><id>_<time>_<n> (several files); the
+                // _ after the id keeps another entry whose id starts the same (9015 and 90150) out.
+                $stored = (($kilde == "kassekladde" || $kilde == "ordrer") ? "bilag_" : "doc_") . $bilag_id;
                 $files = scandir($dir);
                 foreach ($files as $file) {
-                    if ($kilde == "kassekladde" || $kilde == "ordrer") {
-                        if (strpos($file, "bilag_" . $bilag_id) === 0) {
-                            unlink($dir . $file);
-                        }
-                    } else {
-                        if (strpos($file, "doc_" . $bilag_id) === 0) {
-                            unlink($dir . $file);
-                        }
+                    if ($file === $stored || strpos($file, $stored . "_") === 0) {
+                        unlink($dir . $file);
                     }
                 }
             }
@@ -265,8 +268,7 @@ function slet_bilag($bilag_id, $filnavn, $kilde_id, $kilde, $slet_alle = false){
             // Also delete from temp
             $temp_files = explode('|', $dokumenter);
             foreach ($temp_files as $tf) {
-                $tf = trim($tf);
-                if ($tf && file_exists("../temp/$db/$tf")) {
+                if (trim($tf) !== '' && file_exists("../temp/$db/$tf")) {
                     unlink("../temp/$db/$tf");
                 }
             }
@@ -282,9 +284,9 @@ function slet_bilag($bilag_id, $filnavn, $kilde_id, $kilde, $slet_alle = false){
         $filnavn_array = explode('|', $dokumenter);
         $nye_dokumenter = array();
         
+        // Only the exact name is removed; the other names stay as stored.
         foreach ($filnavn_array as $fil) {
-            $fil = trim($fil);
-            if ($fil != '' && $fil != $filnavn) {
+            if (trim($fil) !== '' && $fil !== $filnavn) {
                 $nye_dokumenter[] = $fil;
             }
         }
