@@ -15,6 +15,7 @@
 //
 // History:
 // 20261219 CL/MMR SST-1176 Created.
+// 20261219 CL/MMR SST-1176 A variant text with a double quote is shown and saved in full (Codex r1).
 
 require_once __DIR__ . '/../support/CharacterizationTestCase.php';
 require_once __DIR__ . '/../support/PageForm.php';
@@ -62,12 +63,12 @@ final class VariantLookupPrefillTest extends CharacterizationTestCase
         $this->items = $this->debtors = $this->variantTypes = $this->groupBox7 = [];
     }
 
-    /** @return array{id:int, varenr:string, gruppe:int, barcode:string} an item at 40 kr. with one variant «Rød» at 80 kr. */
-    private function itemWithVariant(): array
+    /** @return array{id:int, varenr:string, gruppe:int, barcode:string} an item at 40 kr. with one variant ($text) at 80 kr. */
+    private function itemWithVariant(string $text = 'Rød'): array
     {
         $item = self::$fx->item(['beskrivelse' => 'SST1176 bluse', 'salgspris' => 40.00, 'beholdning' => 10]);
         $this->items[] = (int)$item['id'];
-        $type = self::one("INSERT INTO variant_typer (variant_id, shop_id, beskrivelse) VALUES (0, 0, 'Rød') RETURNING id");
+        $type = self::one("INSERT INTO variant_typer (variant_id, shop_id, beskrivelse) VALUES (0, 0, $1) RETURNING id", [$text]);
         $this->variantTypes[] = (int)$type['id'];
         $barcode = 'SST1176V' . $item['id'];
         self::rows(
@@ -129,10 +130,10 @@ final class VariantLookupPrefillTest extends CharacterizationTestCase
         return ['beskrivelse' => html_entity_decode($b[1] ?? '', ENT_QUOTES, 'UTF-8'), 'pris' => $p[1] ?? ''];
     }
 
-    /** @return list<array{vare_id:string, variant_id:string, pris:string}> the order's item lines */
+    /** @return list<array{vare_id:string, variant_id:string, pris:string, beskrivelse:string}> the order's item lines */
     private static function lines(int $orderId): array
     {
-        return self::rows('SELECT vare_id, variant_id, pris::float8 AS pris FROM ordrelinjer WHERE ordre_id = $1 AND posnr > 0 ORDER BY id', [$orderId]);
+        return self::rows('SELECT vare_id, variant_id, pris::float8 AS pris, beskrivelse FROM ordrelinjer WHERE ordre_id = $1 AND posnr > 0 ORDER BY id', [$orderId]);
     }
 
     /** @return array<string, array{bool, string}> prices excl. or incl. VAT, and the variant's price as the new line shows it */
@@ -213,5 +214,25 @@ final class VariantLookupPrefillTest extends CharacterizationTestCase
 
         $this->assertSame([], self::pageProblems($picked), 'no «Undefined variable $r2»');
         $this->assertSame(['beskrivelse' => 'SST1176 momsfri', 'pris' => '40,00'], self::newLine($picked['html']), 'no VAT on a VAT-free item');
+    }
+
+    /** The description is an attribute value: a double quote in the variant's text (an inch mark) does not end it. */
+    public function test_a_variant_text_with_a_double_quote_is_shown_and_saved_in_full(): void
+    {
+        $item = $this->itemWithVariant('12" Rød');
+        $orderId = $this->emptyOrder();
+
+        $picked = $this->page("id=$orderId&vare_id={$item['id']}&vsc=" . urlencode($item['barcode']));
+
+        $this->assertSame([], self::pageProblems($picked));
+        $this->assertSame(['beskrivelse' => 'SST1176 bluse 12" Rød', 'pris' => '80,00'], self::newLine($picked['html']),
+            'the placeholder holds the whole text');
+
+        $form = PageForm::fields($picked['html'], 'ordre');
+        $form['save'] = 'Gem';
+        $this->page("id=$orderId", $form);
+        $lines = self::lines($orderId);
+        $this->assertCount(1, $lines);
+        $this->assertSame('SST1176 bluse 12" Rød', $lines[0]['beskrivelse'], 'Gem saves the whole text, raw');
     }
 }
