@@ -45,6 +45,7 @@
 //                 Uploads with real files run through php -S (the runner), so the files are really stored.
 //                 Review: the two uploads use two sessions (one session serialises them) and a test-only trigger proves the overlap.
 // 20261218 CL/MMR SST-1076 Review: a file name with an invalid UTF-8 byte is stored or named in the message; a list as category or phase stops the upload.
+// 20261219 CL/MMR SST-1107 A description, category and phase from the database with " ' and < are shown in the voucher forms as they are and saved unchanged.
 
 require_once __DIR__ . '/../support/CharacterizationTestCase.php';
 require_once __DIR__ . '/../../../includes/std_func.php'; // ifset()
@@ -790,6 +791,96 @@ final class SagerBilagRequestTest extends CharacterizationTestCase
 			 'bilag_fase' => '', 'kategori' => '', 'ny_kategori' => 'Ikke gemt', 'ret_bilag' => 'Gem']
 		);
 		$this->assertSame($before, self::one('SELECT beskrivelse, kategori FROM bilag WHERE id = $1', [$bilag]));
+	}
+
+	/**
+	 * The fields of a drawn form as a browser reads them: the value of each named input and the options of each select.
+	 *
+	 * @return array{inputs: array<string, string>, selects: array<string, list<array{value: string, text: string}>>}
+	 */
+	private static function formFields(string $html): array
+	{
+		$doc = new DOMDocument();
+		$previous = libxml_use_internal_errors(true);
+		try {
+			$doc->loadHTML('<?xml encoding="UTF-8">' . $html);
+		} finally {
+			libxml_clear_errors();
+			libxml_use_internal_errors($previous);
+		}
+		$fields = ['inputs' => [], 'selects' => []];
+		foreach ($doc->getElementsByTagName('input') as $input) {
+			if ($input->getAttribute('name') !== '') {
+				$fields['inputs'][$input->getAttribute('name')] = $input->getAttribute('value');
+			}
+		}
+		foreach ($doc->getElementsByTagName('select') as $select) {
+			$options = [];
+			foreach ($select->getElementsByTagName('option') as $option) {
+				$options[] = ['value' => $option->getAttribute('value'), 'text' => (string)preg_replace('/^[\s\x{00A0}]+|[\s\x{00A0}]+$/u', '', $option->textContent)];
+			}
+			$fields['selects'][$select->getAttribute('name')] = $options;
+		}
+		return $fields;
+	}
+
+	public function test_texts_from_the_database_are_shown_and_saved_unchanged_in_the_voucher_forms(): void
+	{
+		self::asSagerUser();
+		$sag = ifset(self::$ids, 'sag');
+		$mappe = ifset(self::$ids, 'mappe');
+		$beskrivelse = 'Tegning 3" rør\'s <b>plan</b>';
+		$kategori = 'Rør "standard" <i>';
+		$fase = 'Fase "A" & <u>';
+		$bilag = CharacterizationEnv::nextId(self::$tenant, 'bilag');
+		$tjek = CharacterizationEnv::nextId(self::$tenant, 'tjekliste');
+		$mappebilag = CharacterizationEnv::nextId(self::$tenant, 'mappebilag');
+		self::rows(
+			"INSERT INTO bilag (id, navn, beskrivelse, datotid, hvem, assign_to, assign_id, fase, kategori, filtype, bilag_fase)
+			 VALUES ($1, 'plan.pdf', $2, '1700000000', 'Test', 'sager', $3, 0, $4, 'pdf', $5)",
+			[$bilag, $beskrivelse, $sag, $kategori, $fase]
+		);
+		self::rows("INSERT INTO tjekliste (id, tjekpunkt, fase, assign_to, assign_id) VALUES ($1, $2, 3, 'sager', 0)", [$tjek, $fase]);
+		self::rows(
+			"INSERT INTO mappebilag (id, navn, beskrivelse, datotid, hvem, assign_to, assign_id, filtype) VALUES ($1, 'plan.pdf', $2, '1700000000', 'Test', 'sager', $3, 'pdf')",
+			[$mappebilag, $beskrivelse, $mappe]
+		);
+		CharacterizationEnv::resyncSequences(self::$tenant);
+		try {
+			// The case's voucher form: the stored values come first in their lists, as the form draws them.
+			$out = $this->request('bilag_sager.php', ['kilde' => 'sager', 'kilde_id' => $sag, 'sag_id' => $sag, 'bilag_id' => $bilag]);
+			$form = self::formFields(ifset($out, 'html'));
+			$this->assertSame($beskrivelse, ifset($form, ['inputs', 'beskrivelse']), 'the description field shows the whole text');
+			$this->assertSame(['value' => $kategori, 'text' => $kategori], ifset($form, ['selects', 'kategori', 0]), 'the stored category, value and text');
+			$this->assertSame(['value' => $fase, 'text' => $fase], ifset($form, ['selects', 'bilag_fase', 0]), 'the stored phase, value and text');
+
+			// Saved as the browser sends the form back: nothing is cut off.
+			$this->request(
+				'bilag_sager.php',
+				['sag_id' => $sag, 'bilag_id' => $bilag],
+				['kilde_id' => (string)$sag, 'kilde' => 'sager', 'bilag_id' => (string)$bilag, 'beskrivelse' => ifset($form, ['inputs', 'beskrivelse']),
+				 'bilag_fase' => ifset($form, ['selects', 'bilag_fase', 0, 'value']), 'kategori' => ifset($form, ['selects', 'kategori', 0, 'value']),
+				 'ny_kategori' => '', 'ret_bilag' => 'Gem']
+			);
+			$this->assertSame(
+				['beskrivelse' => $beskrivelse, 'kategori' => $kategori, 'bilag_fase' => $fase],
+				self::one('SELECT beskrivelse, kategori, bilag_fase FROM bilag WHERE id = $1', [$bilag])
+			);
+
+			// The case's upload form lists the category and the phase whole too.
+			$out = $this->request('bilag_sager.php', ['kilde' => 'sager', 'ny' => 'ja', 'kilde_id' => $sag, 'sag_id' => $sag]);
+			$form = self::formFields(ifset($out, 'html'));
+			$this->assertContains(['value' => $kategori, 'text' => $kategori], if_array($form['selects'], 'kategori'), 'the upload form\'s category');
+			$this->assertContains(['value' => $fase, 'text' => $fase], if_array($form['selects'], 'bilag_fase'), 'the upload form\'s phase');
+
+			// The handbook folder's voucher form shows the whole description.
+			$out = $this->request('bilag_mappe.php', ['kilde' => 'sager', 'kilde_id' => $mappe, 'mappe_id' => $mappe, 'bilag_id' => $mappebilag]);
+			$this->assertSame($beskrivelse, ifset(self::formFields(ifset($out, 'html')), ['inputs', 'beskrivelse']), 'the folder voucher\'s description field');
+		} finally {
+			self::rows('DELETE FROM bilag WHERE id = $1', [$bilag]);
+			self::rows('DELETE FROM tjekliste WHERE id = $1', [$tjek]);
+			self::rows('DELETE FROM mappebilag WHERE id = $1', [$mappebilag]);
+		}
 	}
 
 	/**

@@ -1,5 +1,5 @@
 <?php
-// ----------sager/bilag_mappe.php------------ver 5.1.1-----2026.12.18-----------
+// ----------sager/bilag_mappe.php------------ver 5.1.1-----2026.12.19-----------
 // LICENS
 //
 // Dette program er fri software. Du kan gendistribuere det og / eller
@@ -43,6 +43,7 @@
 // 20261211 CL/MMR SST-1076 Merged with SST-1134: the upload uses the type list, own id and uploader from bilagUpload.php.
 //                 A refused file type stores nothing and shows the message.
 // 20261218 CL/MMR SST-1076 Review: the upload reads the file type from the name as posted and escapes the name with ENT_SUBSTITUTE, so a name with an invalid byte is stored, not skipped.
+// 20261219 CL/MMR SST-1107 The voucher form escapes the description from the database in the page's charset, so a text with " ' or < is shown and saved unchanged.
 /**
  * Set by ../includes/online.php, included below:
  * @var string $db
@@ -462,7 +463,7 @@ function ret_bilag($bilag_id, $kilde, $kilde_id) {
 
 	print "</td></tr>\n";
 	if ($kilde=='sager') {
-		print "<tr><td>".findtekst('914|Beskrivelse', $sprog_id)."</td><td><input style=\"width:400px\" type=\"text\" name=\"beskrivelse\" value=\"$bilag_beskrivelse\"></td></tr>\n";
+		print "<tr><td>".findtekst('914|Beskrivelse', $sprog_id)."</td><td><input style=\"width:400px\" type=\"text\" name=\"beskrivelse\" value=\"".htmlspecialchars((string) $bilag_beskrivelse, ENT_QUOTES | ENT_SUBSTITUTE, $charset)."\"></td></tr>\n";
 		//print "<tr><td>Beskrivelse</td><td><b>$bilag_beskrivelse</b></td></tr>\n";
 		/*
 		print "<tr><td>Fase</td><td><select style=\"width:400px\" name=\"bilag_fase\">\n";
