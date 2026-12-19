@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- admin/license_manager.php --- 2024-12-17 ---
+// --- admin/license_manager.php --- 2026-12-18 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -12,11 +12,21 @@
 // which is published by The Free Software Foundation; either in version 2
 // of this license or later version of your choice.
 //
-// Copyright (c) 2024 Saldi.dk ApS
+// Copyright (c) 2024-2026 Danosoft ApS
 // ----------------------------------------------------------------------
 // License Manager - Vendor admin page for managing customer feature licenses
 // SECURITY NOTE: This page should only be accessible to system vendors
+// 20261218 CDX/ASR Booking requires an explicit grant; licence changes require a master administrator and CSRF token.
 
+/**
+ * Injected by ../includes/connect.php and ../includes/online.php, included below:
+ * @var string $db
+ * @var string $sqdb
+ * @var string $brugernavn_raw
+ * @var int $sprog_id
+ */
+
+ob_start();
 @session_start();
 $s_id=session_id();
 
@@ -24,9 +34,27 @@ $modulnr = 104; // Admin module
 $css = "../css/standard.css";
 $title = "License Manager";
 
-include("../includes/connect.php");
-include("../includes/online.php");
-include("../includes/std_func.php");
+include(__DIR__ . "/../includes/connect.php");
+include(__DIR__ . "/../includes/online.php");
+include(__DIR__ . "/../includes/std_func.php");
+require_once(__DIR__ . "/../includes/stdFunc/featureLicense.php");
+require_once(__DIR__ . "/../includes/stdFunc/masterAdminRight.php");
+require_once(__DIR__ . "/../includes/permissions.php");
+
+if ($db !== $sqdb || !masterUserHasAdminRights($brugernavn_raw)) {
+    while (ob_get_level()) {
+        ob_end_clean();
+    }
+    http_response_code(403);
+    print htmlspecialchars(findtekst('5548|Du har ikke adgang til denne funktion. Kontakt din administrator.', $sprog_id), ENT_QUOTES);
+    exit;
+}
+if (empty($_SESSION['csrf_token'])) {
+    $_SESSION['csrf_token'] = bin2hex(random_bytes(32));
+}
+if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+    perm_require_post_csrf(false);
+}
 
 // Available features
 $available_features = array(
@@ -152,10 +180,11 @@ $filter_regnskab = if_isset($_GET['regnskab_id'], 0);
         
         <form method="post" action="license_manager.php?regnskab_id=<?php echo $filter_regnskab; ?>">
             <input type="hidden" name="action" value="bulk_update">
+            <input type="hidden" name="csrf_token" value="<?php echo htmlspecialchars($_SESSION['csrf_token'], ENT_QUOTES); ?>">
             <input type="hidden" name="regnskab_id" value="<?php echo $filter_regnskab; ?>">
             
             <?php foreach ($available_features as $feature_key => $feature_name) { 
-                $license = isset($licenses[$feature_key]) ? $licenses[$feature_key] : array('enabled' => true, 'expires_at' => null);
+                $license = isset($licenses[$feature_key]) ? $licenses[$feature_key] : array('enabled' => feature_license_default_enabled($feature_key), 'expires_at' => null);
                 $is_enabled = $license['enabled'] && $license['enabled'] != 'f' && $license['enabled'] != '0';
             ?>
             <div class="feature-row">
@@ -230,8 +259,9 @@ $filter_regnskab = if_isset($_GET['regnskab_id'], 0);
                     $license = isset($licenses[$feature_key]) ? $licenses[$feature_key] : null;
                     
                     if (!$license) {
-                        // No record = enabled by default
-                        echo "<td class='enabled'>✓ Aktiv</td>";
+                        echo feature_license_default_enabled($feature_key)
+                            ? "<td class='enabled'>✓ Aktiv</td>"
+                            : "<td class='disabled'>✗ Deaktiveret</td>";
                     } else {
                         $is_enabled = $license['enabled'] && $license['enabled'] != 'f' && $license['enabled'] != '0';
                         $is_expired = $license['expires_at'] && strtotime($license['expires_at']) < time();

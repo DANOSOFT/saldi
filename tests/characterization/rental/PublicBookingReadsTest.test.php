@@ -42,6 +42,7 @@
 // 20261105 CL/LH Created.
 // 20261105 CL/LH mysale/mybooking.php looks a link with a quote in it up as text (testlab round 1, DEVY-14).
 // 20261115 CL/ASR Integration: The two regnskaber are copies of a fresh installation (PublicBookingDatabase), as master's test environment (2bd490c6) has no template to clone.
+// 20261218 CDX/ASR An unknown public booking link is refused before rendering the booking page.
 
 require_once __DIR__ . '/../support/CharacterizationTestCase.php';
 require_once __DIR__ . '/support/PublicBookingDatabase.php';
@@ -382,11 +383,11 @@ final class PublicBookingReadsTest extends CharacterizationTestCase
      *
      * @return array{html:string, db:mixed} what the page printed, and the regnskab it found for the link (null for none)
      */
-    private function openMyBooking(string $link): array
+    private function openMyBooking(string $link, bool $pageExpected = true): array
     {
         $res = $this->runChildJson('run_mysale_page.php', ['id=' . rawurlencode($link), 'chartest' . bin2hex(random_bytes(12)), 'mybooking.php']);
         $html = (string) $res['html'];
-        $this->assertStringContainsString('mybooking.js', $html, 'the page is drawn');
+        $this->assertSame($pageExpected, str_contains($html, 'mybooking.js'), 'only a known, booking-enabled tenant gets the page');
         return ['html' => $html, 'db' => $res['db'] ?? null];
     }
 
@@ -416,7 +417,7 @@ final class PublicBookingReadsTest extends CharacterizationTestCase
     {
         $link = str_replace('<link>', self::$people['A']['customer']['link'], $link);
 
-        $page = $this->openMyBooking($link);
+        $page = $this->openMyBooking($link, false);
 
         $this->assertStringNotContainsString("<script type='text/javascript'>alert(", $page['html'], 'the lookup failed and the page alerted: ' . $page['html']);
         $this->assertNull($page['db'], 'no Mit salg link is that text, so the page has no regnskab');

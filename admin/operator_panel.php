@@ -1,13 +1,12 @@
 <?php
 // 20261124 CDX/NTR Use shared database compatibility helpers and the operator-panel structure include.
 // 20261126 CL/ASR An account without a single plan shows what the billing ledger's recurring orders have instead (an older product, several plans or no order), in the list and on the overview tab.
-ob_start();
 //                ___   _   _   ___  _     ___  _ _
 //               / __| / \ | | |   \| |   |   \| / /
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- admin/operator_panel.php --- ver 5.1.1 --- 2026-12-11 ---
+// --- admin/operator_panel.php --- ver 5.1.1 --- 2026-12-19 ---
 // 20261012 CL/ASR Operator copy of admin/admin_panel.php for Saldi staff only (vr_require_operator). The original page is
 //                  unchanged for bookkeepers and everyone else; this copy carries the operator panel's changes.
 // LICENSE
@@ -53,7 +52,10 @@ ob_start();
 //                 The Brugere tab writes twofactor as true/false, which MySQL/MariaDB accepts for its tinyint column, and the ledger's database is selected after db_connect() (db_connect_database()).
 //                 The legacy licence flags are only read and written where the install has a license_features table.
 // 20261211 CDX/NTR Resolve the accountant panel includes relative to this file.
+// 20261218 CDX/ASR Booking starts disabled; the first admin toggle grants it explicitly.
+// 20261219 CDX/ASR Save explicit licence states on retries and display expired grants as unavailable.
 
+ob_start();
 @session_start();
 $s_id = session_id();
 
@@ -64,6 +66,7 @@ $title = "Admin Panel";
 include("../includes/connect.php");
 include("../includes/online.php");
 include("../includes/std_func.php");
+require_once(__DIR__ . "/../includes/stdFunc/featureLicense.php");
 include("../includes/topline_settings.php");
 include("../includes/partnerScope.php");
 include(__DIR__ . '/../includes/partnerPanel.php'); # 20261109 CL/ASR requests from the accountant panel (bp_saldi_requests(), bp_request_settle())
@@ -153,33 +156,22 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     }
 }
 
-// Handle AJAX License toggle
+// Handle AJAX License state update
 if (isset($_GET['ajax_license_toggle']) && $_SERVER['REQUEST_METHOD'] === 'POST' && db_table_exists('license_features')) {
     while (ob_get_level()) { ob_end_clean(); }
     header('Content-Type: application/json');
     $input = json_decode(file_get_contents('php://input'), true);
     $reg_id = (int)($input['regnskab_id'] ?? 0);
-    $feature = if_isset($input['feature_key'], '');
+    $feature = is_string($input['feature_key'] ?? null) ? $input['feature_key'] : '';
 
-    if (!$reg_id || !$feature) {
+    if (!$reg_id || !isset($available_features[$feature]) || !is_bool($input['enabled'] ?? null)) {
+        http_response_code(400);
         echo json_encode(['error' => 'Mangler parametre']);
         exit;
     }
 
-    $qtxt = "SELECT id, enabled FROM license_features WHERE regnskab_id = $reg_id AND feature_key = '" . db_escape_string($feature) . "'";
-    $existing = db_fetch_array(db_select($qtxt, __FILE__ . " linje " . __LINE__));
-
-    if ($existing) {
-        $is_on = ($existing['enabled'] && $existing['enabled'] != 'f' && $existing['enabled'] != '0');
-        $new_state = $is_on ? 'false' : 'true';
-        $qtxt = "UPDATE license_features SET enabled = $new_state, updated_at = NOW() WHERE id = " . $existing['id'];
-        db_modify($qtxt, __FILE__ . " linje " . __LINE__);
-        echo json_encode(['success' => true, 'new_state' => $new_state === 'true']);
-    } else {
-        $qtxt = "INSERT INTO license_features (regnskab_id, feature_key, enabled) VALUES ($reg_id, '" . db_escape_string($feature) . "', false)";
-        db_modify($qtxt, __FILE__ . " linje " . __LINE__);
-        echo json_encode(['success' => true, 'new_state' => false]);
-    }
+    $licenseState = feature_license_set_enabled($reg_id, $feature, $input['enabled']);
+    echo json_encode(array_merge(array('success' => true), $licenseState));
     exit;
 }
 
@@ -477,7 +469,10 @@ if ($filter_regnskab) {
 		if (db_table_exists('license_features')) { # legacy flags: not every install has the table
 		$lic = array(); $q = db_select("SELECT feature_key, enabled, expires_at FROM license_features WHERE regnskab_id = $rid", __FILE__ . " linje " . __LINE__); while ($r = db_fetch_array($q)) $lic[$r['feature_key']] = $r;
 		print "<section class=\"vr-sect\"><h2>".vr_t('Licenser (gamle flag)','Licences (legacy flags)')."</h2><div class=\"vr-card\"><form method=\"post\" action=\"operator_panel.php?regnskab_id=$rid&tab=indstillinger\" class=\"vr-form\"><input type=\"hidden\" name=\"action\" value=\"bulk_update\"><input type=\"hidden\" name=\"regnskab_id\" value=\"$rid\"><p class=\"vr-sub\">".vr_t('De tre flag, koden stadig læser (license_features). Afløses af Abonnement, når pakkelaget håndhæver.','The three flags the code still reads (license_features). Replaced by Subscription once the entitlement layer enforces.')."</p>";
-		foreach ($available_features as $k => $n) { $on = !isset($lic[$k]) || db_bool($lic[$k]['enabled']); print "<div class=\"vr-inline\"><label class=\"vr-chk\" style=\"min-width:220px\"><input type=\"checkbox\" name=\"feature_$k\"".($on ? " checked" : "")."> ".vr_h($n)."</label><input class=\"vr-inp\" type=\"date\" name=\"expires_$k\" value=\"".(isset($lic[$k]) && $lic[$k]['expires_at'] ? date('Y-m-d', strtotime($lic[$k]['expires_at'])) : '')."\" title=\"".vr_t('Udløber','Expires')."\"></div>"; }
+		foreach ($available_features as $k => $n) {
+			$on = isset($lic[$k]) ? db_bool($lic[$k]['enabled']) : feature_license_default_enabled($k);
+			print "<div class=\"vr-inline\"><label class=\"vr-chk\" style=\"min-width:220px\"><input type=\"checkbox\" name=\"feature_$k\"".($on ? " checked" : "")."> ".vr_h($n)."</label><input class=\"vr-inp\" type=\"date\" name=\"expires_$k\" value=\"".(isset($lic[$k]) && $lic[$k]['expires_at'] ? date('Y-m-d', strtotime($lic[$k]['expires_at'])) : '')."\" title=\"".vr_t('Udløber','Expires')."\"></div>";
+		}
 		print "<div><button type=\"submit\" class=\"vr-btn\">".findtekst('3|Gem', $sprog_id)."</button></div></form></div></section>";
 		}
 		print "</div>\n";

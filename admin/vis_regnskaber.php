@@ -1,5 +1,5 @@
 <?php
-// --- admin/vis_regnskaber.php --- ver 5.1.1 --- 2026.12.17 ---
+// --- admin/vis_regnskaber.php --- ver 5.1.1 --- 2026.12.18 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -59,6 +59,7 @@
 //                 Genberegn is a form in its dialog instead of a beregn=1 link; afterwards the page redirects to the list (Post/Redirect/Get), so reloading does not run it again.
 //                 The update that turned lukket NULL into '' on every page load is gone; the list reads NULL as open instead.
 //                 In the two edited blocks, if_isset() lookups are now ifset()/if_array() and the reconnects include connect.php relative to this file.
+// 20261218 CDX/ASR Booking is inactive in the account list until an administrator explicitly grants it.
 
 /**
  * Injected by ../includes/online.php, included below:
@@ -246,14 +247,14 @@ if ($sort==$sort2) {
 
 $x=0;
 // The Booking column mirrors license_features (feature_key 'booking', edited in license_manager.php);
-// regnskab itself has no booking column. A regnskab without a row counts as licensed, matching
+// regnskab itself has no booking column. A regnskab without a row counts as disabled, matching
 // is_feature_licensed() in includes/license_func.php. The alias makes "order by booking" work.
 $qtxt = "SELECT 1 FROM information_schema.tables WHERE table_name = 'license_features'";
 if (db_fetch_array(db_select($qtxt, __FILE__ . " linje " . __LINE__))) {
-	$qtxt = "select regnskab.*, case when lf.id is null or (lf.enabled and (lf.expires_at is null or lf.expires_at >= current_date)) then 'on' else '' end as booking";
+	$qtxt = "select regnskab.*, case when lf.enabled and (lf.expires_at is null or lf.expires_at >= current_date) then 'on' else '' end as booking";
 	$qtxt.= " from regnskab left join license_features lf on lf.regnskab_id = regnskab.id and lf.feature_key = 'booking'";
 } else {
-	$qtxt = "select regnskab.*, 'on' as booking from regnskab";
+	$qtxt = "select regnskab.*, '' as booking from regnskab";
 }
 $qtxt.= " where regnskab.db != '$sqdb'";
 if (!$showClosed) $qtxt.= " and coalesce(lukket, '') != 'on'"; # NULL counts as open (SST-1058: no longer rewritten to '' on every page load)

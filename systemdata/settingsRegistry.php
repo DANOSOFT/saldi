@@ -1,5 +1,5 @@
 <?php
-// ----------------systemdata/settingsRegistry.php --- Settings search Phase 1 --- 2026-11-14 ----
+// ----------------systemdata/settingsRegistry.php --- Settings search Phase 1 --- 2026-12-18 ----
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -102,6 +102,9 @@
 // 20261110 CDX/ASR Improve role search aliases and name the shared people list and activity log clearly.
 // 20261114 CL/ASR Abonnement & konto is no longer found by 'nulstil regnskab' and 'reset': the reset moved to the admin panel.
 // 20261114 CL/ASR Integration: nor is the old kontoindstillinger page, which no longer offers Nulstil either.
+// 20261218 CDX/ASR Booking settings are hidden until an administrator explicitly enables the licence.
+
+require_once(__DIR__ . '/../includes/stdFunc/featureLicense.php');
 
 if (!function_exists('getSettingsRegistry')) {
 	function getSettingsRegistry() {
@@ -332,8 +335,8 @@ if (!function_exists('settings_feature_enabled')) {
 	}
 
 	/**
-	 * A licence feature of this company (includes/license_func.php's rule: no licence table or no row = allowed, an expired
-	 * row = not). The settings pages run on the company's database, so the licence table is read from the master database.
+	 * A licence feature of this company: booking requires an explicit grant; other features retain their legacy default.
+	 * The settings pages run on the company's database, so the licence table is read from the master database.
 	 */
 	function settings_feature_licensed(string $feature): bool
 	{
@@ -346,14 +349,14 @@ if (!function_exists('settings_feature_enabled')) {
 			return $cache[$feature] = (bool) $GLOBALS['_license_cache'][$db_id][$feature];
 		}
 		if (!isset($db_id) || !(int) $db_id) {
-			return $cache[$feature] = true;
+			return $cache[$feature] = feature_license_default_enabled($feature);
 		}
 		if (!db_fetch_array(db_select("select table_name from information_schema.tables where table_name = 'license_features'", __FILE__ . " linje " . __LINE__, true))) {
-			return $cache[$feature] = true;
+			return $cache[$feature] = feature_license_default_enabled($feature);
 		}
 		$r = db_fetch_array(db_select("select enabled, expires_at from license_features where regnskab_id = '" . (int) $db_id . "' and feature_key = '" . db_escape_string($feature) . "'", __FILE__ . " linje " . __LINE__, true));
 		if (!$r) {
-			return $cache[$feature] = true;
+			return $cache[$feature] = feature_license_default_enabled($feature);
 		}
 		$on = $r['enabled'] && $r['enabled'] !== 'f' && $r['enabled'] !== '0';
 		if ($on && !empty($r['expires_at'])) {

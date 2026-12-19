@@ -1,4 +1,5 @@
 <?php
+// 20261218 CDX/ASR Only display booking navigation with an explicit licence.
 
 	include("../includes/oldDesign/header.php");
 	print "<table width=100% height=100% border=0 cellspacing=0 cellpadding=0><tbody>\n";
@@ -15,11 +16,12 @@
 	elseif ($showMySale) {
 		print "<td width = 20% align=center><a href='debitor.php?valg=kommission&returside=$returside'>".findtekst('909|Kommission', $sprog_id)."</a></td>";
 	}
-#		print "<td width = 20% align=center><a href='debitor.php?valg=rental&returside=$returside'>".findtekst('1116|Booking', $sprog_id)."</a></td>";
-	if ($valg=='rental') print "<td width = 20% align=center $knap_ind>".findtekst('1116|Booking', $sprog_id)."</td>";
-	elseif ($showRental) {
-	print "<td width = 20% align=center><a href='../rental/index.php?vare'>".findtekst('1116|Booking', $sprog_id)."</a></td>";
-}
+	if (function_exists('is_feature_licensed') && is_feature_licensed('booking')) {
+		if ($valg=='rental') print "<td width = 20% align=center $knap_ind>".findtekst('1116|Booking', $sprog_id)."</td>";
+		elseif ($showRental) {
+			print "<td width = 20% align=center><a href='../rental/index.php?vare'>".findtekst('1116|Booking', $sprog_id)."</a></td>";
+		}
+	}
 	$title=findtekst('1664|Klik her for at skifte til joblisten', $sprog_id); #20210728
 	if ($jobkort)	print "<td width = 20% align=center><a href='jobliste.php' title ='$title'>".findtekst('38|Opgaveliste', $sprog_id)."</a></td>";
 	print "</tbody></table></td>\n";

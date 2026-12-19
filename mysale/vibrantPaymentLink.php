@@ -13,14 +13,17 @@
 //                 The binding and the stored booking row are read through ifset() (Codex round 31).
 // 20261202 CL/MMR SST-841 Codex round 34: the binding is booking_bind_payment_link(); a binding that cannot be written answers "No payment link".
 // 20261210 CL/MMR SST-1045: Only a booking this visitor's session made through Mit salg, while Mit salg has the booking's customer signed in at this regnskab, gets a payment link, as updateBooking in api.php asks; any other id is answered 403 before the booking is read.
+// 20261218 CDX/ASR Require the requested tenant to have booking enabled before public booking access.
 require_once __DIR__ . "/../includes/connect.php";
 include_once(__DIR__ . "/../includes/std_func.php");
 include_once(__DIR__ . "/../includes/publicTenantDb.php");
+include_once(__DIR__ . "/../includes/bookingAccess.php");
 include_once(__DIR__ . "/../includes/vibrantPayment.php");
 include_once(__DIR__ . "/shopLookup.php"); // mySaleBookingAccess(); it loads includes/stdFunc/rentalBookingCustomer.php
 $customerData = json_decode(file_get_contents("php://input"), true);
 
 $db = public_tenant_db($customerData["db"] ?? '');
+require_booking_access(booking_enabled_for_database($db), true);
 $connection = db_connect($sqhost, $squser, $sqpass, $db);
 // Only a booking this visitor's session made through Mit salg, while Mit salg has the booking's customer signed in at this
 // regnskab, as updateBooking in api.php asks (mySaleBookingAccess()). The id is asked about as the request sent it, so a

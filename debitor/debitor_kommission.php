@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- debitor/debitor_kommission.php -----ver 5.1.1 ----2026-11-21--------------
+// --- debitor/debitor_kommission.php -----ver 5.1.1 ----2026-12-18--------------
 //                           LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -29,6 +29,7 @@
 // 20261027 NTR - CodeRabbit Review - if there's 2 semicolons/commas in a row or it's the a end comma, skip the empty address when adding recipients to PHPMailer. As well as skipping duplicate addresses by using array_unique() on the list of recipients. This prevents PHPMailer from throwing an exception when trying to add an empty or duplicate address.
 // 20261027 CL/NTR Trim and case-insensitively deduplicate invitation recipients before adding them.
 // 20261121 CL/ASR includes/grid.php is loaded with include_once, so Kommission opened through debitor.php?valg=kommission, which has loaded it already, no longer dies redeclaring its functions.
+// 20261218 CDX/ASR Load master licences before tenant connection for booking navigation.
 //
 //
 #ob_start();
@@ -61,6 +62,7 @@ $firmanavn=NULL;
 $ansat_id = array();
 
 include("../includes/connect.php");
+require_once __DIR__ . '/../includes/license_func.php';
 include("../includes/online.php");
 include("../includes/std_func.php");
 include("../includes/udvaelg.php");
