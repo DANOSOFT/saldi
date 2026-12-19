@@ -279,9 +279,12 @@
             results.forEach(item => {
                 html += '<tr class="autocomplete-item">';
 
+                // SST-1042 A variant row shows the variant's text, or its barcode, so the variants of one item can be told apart.
+                const variantLabel = (type === 'item' || type === 'lev_item') && item.vv_stregkode
+                    ? ` <small style="color:#666">(${escapeHtml(item.vv_variant_text || item.vv_stregkode)})</small>` : '';
                 if (type === 'item') {
                     html += `<td class="code-cell">${escapeHtml(item.varenr)}</td>`;
-                    html += `<td>${escapeHtml(item.beskrivelse)}</td>`;
+                    html += `<td>${escapeHtml(item.beskrivelse)}${variantLabel}</td>`;
                     if (hasSupplier) {
                         const levLabel = item.lev_id > 0 ? escapeHtml((item.lev_kontonr ? item.lev_kontonr + ':' : '') + item.lev_firmanavn) : '';
                         html += `<td class="code-cell">${levLabel}</td>`;
@@ -290,7 +293,7 @@
                 } else if (type === 'lev_item') {
                     html += `<td class="code-cell">${escapeHtml(item.lev_varenr)}</td>`;
                     html += `<td class="code-cell">${escapeHtml(item.varenr)}</td>`;
-                    html += `<td>${escapeHtml(item.beskrivelse)}</td>`;
+                    html += `<td>${escapeHtml(item.beskrivelse)}${variantLabel}</td>`;
                 } else if (type === 'customer') {
                     html += `<td class="code-cell">${escapeHtml(item.kontonr)}</td>`;
                     html += `<td>${escapeHtml(item.beskrivelse)}</td>`;
@@ -325,6 +328,8 @@
             item.dataset.id = String(result.id || result.kontonr || result.code);
             item.dataset.value = String(result.varenr || result.kontonr || result.code || result.initials);
             item.dataset.vareLevId = String(result.vare_lev_id || '');
+            // SST-1042 A variant row carries the variant's barcode, so ordre.php adds the variant and not the plain item.
+            item.dataset.variantBarcode = String(result.vv_stregkode || '');
             item.addEventListener('mouseenter', function () {
                 dropdown.querySelectorAll('.autocomplete-item').forEach(i => i.classList.remove('selected'));
                 this.classList.add('selected');
@@ -396,6 +401,8 @@
             let url = `ordre.php?id=${orderId}&vare_id=${id}`;
             // SST-1041 On a new order without a supplier, ordre.php takes the supplier row that was picked in the Lev. varenr. search.
             if (type === 'lev_item' && selected.dataset.vareLevId) url += '&vare_lev_id=' + encodeURIComponent(selected.dataset.vareLevId);
+            // SST-1042 A variant row sends the variant's barcode; ordre.php puts the variant on the line, as the barcode + Enter does.
+            if (selected.dataset.variantBarcode) url += '&variant_stregkode=' + encodeURIComponent(selected.dataset.variantBarcode);
             window.location.href = url;
         } else if (type === 'customer') {
             const urlParams = new URLSearchParams(window.location.search);
