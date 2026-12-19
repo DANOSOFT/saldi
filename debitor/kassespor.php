@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- debitor/kassespor.php --- ver 5.1.1 --- 2026-11-19 ---
+// --- debitor/kassespor.php --- ver 5.1.1 --- 2026-12-18 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -59,6 +59,10 @@
 //                 The set's cost was counted twice (head line plus parts), so BA was too low.
 //                 udskriv(): sort limited to known columns, table name and other SQL values escaped or cast (NULL as '').
 // 20261119 CL/MMR SST-1017: A set head is matched exactly as in PHP (NULL, '' or '0' is not a set), also on MySQL with a PAD SPACE collation.
+// 20261218 CL/MMR SST-1149: Opens with the newest receipt first (Bondato, Tidspkt, id, newest first); every sort gets a fixed tiebreak.
+//                 Tidspkt sorts on the shown time, also when tidspkt still holds Unix time (the time of the last sale line).
+//                 The table fits the screen width without fixed column widths.
+//                 Every row has the same columns, so BA is under its title with and without the Rabat column.
 
 ob_start();
 @session_start();
@@ -160,7 +164,7 @@ $modulnr=2;
 
 $txt2694 = findtekst('2694|Bruttoavance',$sprog_id);
 
-if (!$sort) $sort = "tidspkt desc";
+if (!$sort) $sort = "fakturadate desc"; # SST-1149 newest receipt first; udskriv() adds Tidspkt and id
 elseif ($nysort==$sort) $sort=$sort." desc";
 elseif ($nysort) $sort=$nysort;
 $x=0;
@@ -387,13 +391,25 @@ if ($menu == 'S') {
 #ksGridTable thead { position:sticky; top:0; z-index:10; background-color:$bgcolor; }
 </style>\n";
 }
-print "<table id='ksGridTable' cellpadding=1 cellspacing=1 border=0 valign = top class='dataTable' width='100%'>";
+// SST-1149: the columns follow their content and the table the screen width (no fixed widths). Every row has
+// $ks_columns columns: Status .. Byttepenge, Rabat when it is shown, and BA, so each value is under its title.
+$ks_rabat = ($rabat_varenr && $vis_saet);
+$ks_columns = ($ks_rabat) ? 14 : 13;
+print "<style>
+#ksGridTable { width:100%; }
+#ksGridTable th, #ksGridTable td { padding:2px 4px; white-space:nowrap; }
+#ksGridTable thead tr.ksTitles th { padding-top:20px; }
+#ksGridTable thead tr.ksSearch th { min-width:3em; }
+#ksGridTable thead .inputbox { width:0; min-width:100%; box-sizing:border-box; height:30px; font-size:12px; text-align:right; }
+#ksGridTable td.ksWrap { white-space:normal; }
+</style>\n";
+print "<table id='ksGridTable' cellpadding=1 cellspacing=1 border=0 valign = top class='dataTable'>";
 
 if ($menu=='T' || $menu == 'S') {
 	print "<thead>";
 } else {
 	print "<tbody>";
-	print "<tr><td colspan=20><hr></td></tr>\n";
+	print "<tr><td colspan=$ks_columns><hr></td></tr>\n";
 }
 // print "<tr>";
 // print "<td style=\"padding-top: 20px;width:30px\"><b><a href='kassespor.php?nysort=id&sort=$sort&valg=$valg$hreftext'>Status</b></td>\n";
@@ -417,29 +433,23 @@ if ($menu=='T' || $menu == 'S') {
 // print "</tr>\n";
 
 
-print "<tr>";
-
-print "<td style=\"padding-top: 20px;width:30px\"><b><a href='kassespor.php?nysort=id&sort=$sort&valg=$valg$hreftext'>Status</b></td>\n";
-print "<td style=\"padding-top: 20px;width:60px\"><b><a href='kassespor.php?nysort=id&sort=$sort&valg=$valg$hreftext'>Id</b></td>\n";
-print "<th style='padding-top: 20px; width:110px; text-align:right'><b><a href='kassespor.php?nysort=fakturadate&sort=$sort&valg=$valg$hreftext'>" . findtekst(929, $sprog_id) . "</a></b></th>\n";
-print "<th style='padding-top: 20px; width:50px; text-align:right'><b><a href='kassespor.php?nysort=tidspkt&sort=$sort&valg=$valg$hreftext'>" . findtekst(930, $sprog_id) . "</a></b></th>\n";
-print "<th style='padding-top: 20px; width:110px; text-align:right'><b><a href='kassespor.php?nysort=fakturanr&sort=$sort&valg=$valg$hreftext'>" . findtekst(928, $sprog_id) . "</a></b></th>\n";
-print "<th style='padding-top: 20px; width:50px; text-align:right'><b><a href='kassespor.php?nysort=felt_5&sort=$sort&valg=$valg$hreftext'>" . findtekst(931, $sprog_id) . "</a></b></th>\n";
-print "<th style='padding-top: 20px; width:50px; text-align:right'><b><a href='kassespor.php?nysort=nr&sort=$sort&valg=$valg$hreftext'>" . findtekst(932, $sprog_id) . "</a></b></th>\n";
-print "<th style='padding-top: 20px; width:100px; text-align:right'><b><a href='kassespor.php?nysort=ref&sort=$sort&valg=$valg$hreftext'>" . findtekst(933, $sprog_id) . "</a></b></th>\n";
-print "<th style='padding-top: 20px; width:100px; text-align:right'><b><a href='kassespor.php?nysort=sum&sort=$sort&valg=$valg$hreftext'>" . findtekst(934, $sprog_id) . "</a></b></th>\n";
-print "<th style='padding-top: 20px; width:100px; text-align:right'><b><a href='kassespor.php?nysort=felt_1&sort=$sort&valg=$valg$hreftext'>" . findtekst(935, $sprog_id) . "</a></b></th>\n";
-print "<th style='padding-top: 20px; width:100px; text-align:right'><b><a href='kassespor.php?nysort=felt_2&sort=$sort&valg=$valg$hreftext'>" . findtekst(936, $sprog_id) . "</a></b></th>\n";
-// print "<th style='padding-top: 20px; width:100px; text-align:right'><b>" . findtekst(937, $sprog_id) . "</b></th>\n";
-// print "<th style='padding-top: 20px; width:100px; text-align:right'><b>" . findtekst(428, $sprog_id) . "</b></th>\n";
-
-// print "<th style='padding-top: 20px; width:100px; text-align:right'><b>BA</b></th>\n";
-print "<th style='padding-top: 20px; width:100px; text-align:right'><b>" . findtekst('2296|Byttepenge', $sprog_id) . "</b></th>\n";
-if ($rabat_varenr && $vis_saet) {
-    print "<th style='padding-top: 20px; width:100px; text-align:right'><b>Rabat</b></th>\n";
+print "<tr class='ksTitles'>";
+print "<th style='text-align:left'><a href='kassespor.php?nysort=id&sort=$sort&valg=$valg$hreftext'>Status</a></th>\n";
+print "<th style='text-align:left'><a href='kassespor.php?nysort=id&sort=$sort&valg=$valg$hreftext'>Id</a></th>\n";
+print "<th style='text-align:right'><a href='kassespor.php?nysort=fakturadate&sort=$sort&valg=$valg$hreftext'>" . findtekst(929, $sprog_id) . "</a></th>\n";
+print "<th style='text-align:right'><a href='kassespor.php?nysort=tidspkt&sort=$sort&valg=$valg$hreftext'>" . findtekst(930, $sprog_id) . "</a></th>\n";
+print "<th style='text-align:right'><a href='kassespor.php?nysort=fakturanr&sort=$sort&valg=$valg$hreftext'>" . findtekst(928, $sprog_id) . "</a></th>\n";
+print "<th style='text-align:right'><a href='kassespor.php?nysort=felt_5&sort=$sort&valg=$valg$hreftext'>" . findtekst(931, $sprog_id) . "</a></th>\n";
+print "<th style='text-align:right'><a href='kassespor.php?nysort=nr&sort=$sort&valg=$valg$hreftext'>" . findtekst(932, $sprog_id) . "</a></th>\n";
+print "<th style='text-align:right'><a href='kassespor.php?nysort=ref&sort=$sort&valg=$valg$hreftext'>" . findtekst(933, $sprog_id) . "</a></th>\n";
+print "<th style='text-align:right'><a href='kassespor.php?nysort=sum&sort=$sort&valg=$valg$hreftext'>" . findtekst(934, $sprog_id) . "</a></th>\n";
+print "<th style='text-align:right'><a href='kassespor.php?nysort=felt_1&sort=$sort&valg=$valg$hreftext'>" . findtekst(935, $sprog_id) . "</a></th>\n";
+print "<th style='text-align:right'><a href='kassespor.php?nysort=felt_2&sort=$sort&valg=$valg$hreftext'>" . findtekst(936, $sprog_id) . "</a></th>\n";
+print "<th style='text-align:right'>" . findtekst('2296|Byttepenge', $sprog_id) . "</th>\n";
+if ($ks_rabat) {
+	print "<th style='text-align:right'>Rabat</th>\n";
 }
-print "<th style='padding-top: 20px; width:100px; text-align:right' title = '$txt2694'><b>BA</b></th>\n";
-print "<th style='width:30px;'></th>\n";
+print "<th style='text-align:right' title='$txt2694'>BA</th>\n";
 print "</tr>\n";
 
 
@@ -447,9 +457,9 @@ print "<input type=hidden name=sort value=\"$sort\">";
 #print "<input type=hidden name=nysort value=\"$nysort\">";
 print "<input type=hidden name=kontoid value=\"$kontoid\">";
 print "<input type=hidden name=start value=\"$start\">";
-print "<tr>";
+print "<tr class='ksSearch'>";
 print "<th><span title= '".findtekst(1804, $sprog_id)." '>"; #20210805
-print "<select class=\"inputbox\" style=\"text-align:right;width:40px;height:30px;font-size:12px\" name=\"status\">";
+print "<select class=\"inputbox\" name=\"status\">";
 if ($status=='') {
 	print "<option value=\"\"></option>"; 
 	print "<option value=\"3\">3</option>"; 
@@ -464,29 +474,29 @@ if ($status=='') {
 	print "<option value=\"3\">3</option>";
 }
 print "</select></th>\n";
-print "<th class='text-center'><span title= '".findtekst(1610, $sprog_id)."'><input class=\"inputbox\" type=\"text\" style=\"text-align:right;width:60px;height:30px;font-size:12px\" name=\"idnumre\" value=\"$idnumre\"></th>\n";#20210804
-print "<th class='text-center'><span title= '".findtekst(1805, $sprog_id)."'><input class=\"inputbox\" type=\"text\" style=\"text-align:right;width:110px;height:30px;font-size:12px\" name=\"fakturadatoer\" value=\"$fakturadatoer\"></th>\n";
-print "<th class='text-center'><span title= '".findtekst(1806, $sprog_id)."'><input class=\"inputbox\" type=\"text\" style=\"text-align:right;width:50px;height:30px;font-size:12px\" name=\"logtimes\" value=\"$logtimes\"></th>\n";
+print "<th class='text-center'><span title= '".findtekst(1610, $sprog_id)."'><input class=\"inputbox\" type=\"text\" name=\"idnumre\" value=\"$idnumre\"></th>\n";#20210804
+print "<th class='text-center' style='min-width:8.5em'><span title= '".findtekst(1805, $sprog_id)."'><input class=\"inputbox\" type=\"text\" name=\"fakturadatoer\" value=\"$fakturadatoer\"></th>\n";
+print "<th class='text-center'><span title= '".findtekst(1806, $sprog_id)."'><input class=\"inputbox\" type=\"text\" name=\"logtimes\" value=\"$logtimes\"></th>\n";
 #print "<td></td>\n";
-print "<th class='text-center'><span title= '".findtekst(1807, $sprog_id)."'><input class=\"inputbox\" type=\"text\" style=\"text-align:right;width:110px;height:30px;font-size:12px\" name=\"fakturanumre\" value=\"$fakturanumre\"></th>\n";
-print "<th class='text-center'><span title= '".findtekst(1808, $sprog_id)."'><input class=\"inputbox\" type=\"text\" style=\"text-align:right;width:50px;height:30px;font-size:12px\" name=\"kasser\" value=\"$kasser\"</th>\n";
-print "<th class='text-center'><span title= '".findtekst(1809, $sprog_id)."'><select class=\"inputbox\" type=\"text\" style=\"text-align:right;width:50px;height:30px;font-size:12px\" name=\"borde\">\n";
+print "<th class='text-center'><span title= '".findtekst(1807, $sprog_id)."'><input class=\"inputbox\" type=\"text\" name=\"fakturanumre\" value=\"$fakturanumre\"></th>\n";
+print "<th class='text-center'><span title= '".findtekst(1808, $sprog_id)."'><input class=\"inputbox\" type=\"text\" name=\"kasser\" value=\"$kasser\"></th>\n";
+print "<th class='text-center'><span title= '".findtekst(1809, $sprog_id)."'><select class=\"inputbox\" type=\"text\" name=\"borde\">\n";
 if ($borde) print "<option>$borde</option>\n";
 print "<option></option>\n";
 for ($x=0;$x<count($bordnavn);$x++) {
 	if ($bordnavn[$x] != $borde) print "<option value=\"$bordnavn[$x]\">$bordnavn[$x]</option>\n";
 }
 print "</select></th>\n";
-print "<th class='text-center'><span title= '".findtekst(1810, $sprog_id)."'><input class=\"inputbox\" type=\"text\" style=\"text-align:right;width:150px;height:30px;font-size:12px\" name=\"refs\" value=\"$refs\"></th>\n";
-print "<th class='text-center'><span title= '".findtekst(1617, $sprog_id)."'><input class=\"inputbox\" type=\"text\" style=\"text-align:right;width:100px;height:30px;font-size:12px\" name=\"summer\" value=\"$summer\"></th>\n";
-print "<th class='text-center'><span title= '".findtekst(1811, $sprog_id)."'><select class=\"inputbox\" type=\"text\" style=\"text-align:right;width:100px;height:30px;font-size:12px\" name=\"betalinger\">";
+print "<th class='text-center'><span title= '".findtekst(1810, $sprog_id)."'><input class=\"inputbox\" type=\"text\" name=\"refs\" value=\"$refs\"></th>\n";
+print "<th class='text-center'><span title= '".findtekst(1617, $sprog_id)."'><input class=\"inputbox\" type=\"text\" name=\"summer\" value=\"$summer\"></th>\n";
+print "<th class='text-center'><span title= '".findtekst(1811, $sprog_id)."'><select class=\"inputbox\" type=\"text\" name=\"betalinger\">";
 if ($betalinger) print "<option>$betalinger</option>\n";
 print "<option></option>\n";
 for ($x=0;$x<count($bet_type);$x++) {
 	if ($bet_type[$x] != $betalinger) print "<option>$bet_type[$x]</option>\n";
 }
 print "</select></th>\n";
-print "<th class='text-center'><span title= '".findtekst(1812, $sprog_id)."'><input class=\"inputbox\" type=\"text\" style=\"text-align:right;width:100px;height:30px;font-size:12px\" name=\"modtagelser\" value=\"$modtagelser\"></th>\n";
+print "<th class='text-center'><span title= '".findtekst(1812, $sprog_id)."'><input class=\"inputbox\" type=\"text\" name=\"modtagelser\" value=\"$modtagelser\"></th>\n";
 #print "<td align=center><span title= 'Angiv betalingform 2'><select class=\"inputbox\" type=\"text\" style=\"text-align:right;width:100px;height:22px;font-size:12px\" name=\"betalinger2\">";
 #if ($betalinger2) print "<option>$betalinger2</option>\n";
 #print "<option></option>\n";
@@ -496,7 +506,7 @@ print "<th class='text-center'><span title= '".findtekst(1812, $sprog_id)."'><in
 #print "</select></td>\n";
 #print "<td align=center><span title= 'Angiv et modtaget bel&oslash;b for betaling 2 eller angiv to adskilt af kolon (f.eks 10000,00:14999,99)'><input class=\"inputbox\" type=\"text\" style=\"text-align:right;width:100px;height:30px;font-size:12px\" name=\"modtagelser2\" value=\"$modtagelser2\"></td>\n";
 #print "<td><br></td>\n";
-print "<th></th><th width=5% class='text-center'><input class='button blue small' type=submit value=\"OK\" name=\"submit\"></th>\n";
+print "<th colspan='" . ($ks_columns - 11) . "' class='text-center'><input class='button blue small' type=submit value=\"OK\" name=\"submit\"></th>\n";
 print "</form></tr>\n";
 
 if ($menu=='T' || $menu == 'S') {
@@ -510,9 +520,9 @@ udskriv($fakturadatoer,$logtimes,$afdelinger,$sort,$nysort,$idnumre,$fakturanumr
 if ($menu=='T' || $menu == 'S') {
 	print "</tbody><tfoot>";
 } else {
-	print "<tr><td colspan=20><hr></td></tr>\n";
+	print "<tr><td colspan=$ks_columns><hr></td></tr>\n";
 }
-print "<tr><td colspan=\"9\" align=\"right\"><b>".dkdecimal($omsaet,2)."</b></td><td colspan=\"2\" align=\"right\"><b>".dkdecimal($modtaget,2)."</b></td><td colspan=\"1\" align=\"right\"><b>".dkdecimal($retursum,2)."</b></td><td></td></tr>";
+print "<tr><td colspan=\"9\" align=\"right\"><b>".dkdecimal($omsaet,2)."</b></td><td colspan=\"2\" align=\"right\"><b>".dkdecimal($modtaget,2)."</b></td><td colspan=\"1\" align=\"right\"><b>".dkdecimal($retursum,2)."</b></td><td colspan=\"" . ($ks_columns - 12) . "\"></td></tr>";
 /*
 print "<td align=\"right\"><b>".dkdecimal($modtaget,2)."</b></td>
 <td align=\"right\"><b>".dkdecimal($total_discount,2)."</b></td>
@@ -520,11 +530,11 @@ print "<td align=\"right\"><b>".dkdecimal($modtaget,2)."</b></td>
 <td></td></tr>";
 */
 for ($z=0;$z<count($bet_type);$z++) {
-	if ($bet_sum[$z]) print "<tr><td colspan=\"10\" align=\"right\"><b>$bet_type[$z]</b></td><td align=\"right\"><b>".dkdecimal($bet_sum[$z],2)."</b></td></tr>"; 
+	if ($bet_sum[$z]) print "<tr><td colspan=\"10\" align=\"right\"><b>$bet_type[$z]</b></td><td align=\"right\"><b>".dkdecimal($bet_sum[$z],2)."</b></td><td colspan=\"" . ($ks_columns - 11) . "\"></td></tr>";
 }
 for ($z=0;$z<count($bet_type);$z++) {
 	if (strtolower($bet_type[$z])=='kontant'){
-		print "<tr><td colspan=\"10\" align=\"right\"><b>".findtekst(938,$sprog_id)."</b></td><td align=\"right\"><b>".dkdecimal($bet_sum[$z]-$retursum,2)."</b></td><td></td><td></td></tr>"; 
+		print "<tr><td colspan=\"10\" align=\"right\"><b>".findtekst(938,$sprog_id)."</b></td><td align=\"right\"><b>".dkdecimal($bet_sum[$z]-$retursum,2)."</b></td><td colspan=\"" . ($ks_columns - 11) . "\"></td></tr>";
 	}
 }
 ####################################################################################
@@ -561,7 +571,24 @@ function udskriv($fakturadatoer,$logtimes,$afdelinger,$sort,$nysort,$idnumre,$fa
 		$sort = $sort_parts[0];
 		if (isset($sort_parts[1]) && strtolower($sort_parts[1]) == 'desc') $sort .= ' desc';
 	} else {
-		$sort = 'tidspkt desc';
+		$sort = 'fakturadate desc';
+	}
+	// SST-1149: a fixed tiebreak in the same direction, so rows with the same value always come in the same order:
+	// Bondato then Tidspkt, Tidspkt then Bondato, and the id last.
+	$sort_desc = (substr($sort, -5) == ' desc') ? ' desc' : '';
+	$sort_column = ($sort_desc) ? substr($sort, 0, -5) : $sort;
+	$sort_tiebreak = array('fakturadate' => array('tidspkt'), 'tidspkt' => array('fakturadate'), 'logdate' => array('logtime'));
+	// Tidspkt is sorted on the time the page shows: a tidspkt that is not HH:MM (debitor/pos_ordre.php stores Unix
+	// time until the receipt is finished) is shown, and repaired further down, as the HH:MM of the last sale line
+	// (batch_salg.modtime). Read here without writing, so only the rows the page lists are repaired, as before.
+	$tidspkt_shown = "(CASE WHEN ordrer.tidspkt LIKE '_%:%' THEN ordrer.tidspkt ELSE COALESCE((SELECT SUBSTRING(CAST(MAX(batch_salg.modtime) AS CHAR(19)) FROM 12 FOR 5) FROM batch_salg WHERE batch_salg.ordre_id = ordrer.id), '') END)";
+	$sort_sql = array('tidspkt' => $tidspkt_shown);
+	$order_by = ifset($sort_sql, $sort_column, $sort_column) . $sort_desc;
+	foreach (if_array($sort_tiebreak, $sort_column) as $tiebreak_column) {
+		$order_by .= ", " . ifset($sort_sql, $tiebreak_column, $tiebreak_column) . $sort_desc;
+	}
+	if ($sort_column != 'id') {
+		$order_by .= ", id$sort_desc";
 	}
 
 	# Check if the old system is in use.
@@ -602,13 +629,12 @@ function udskriv($fakturadatoer,$logtimes,$afdelinger,$sort,$nysort,$idnumre,$fa
 	if ($refs) $udvaelg=$udvaelg.udvaelg($refs, 'ordrer.ref', '');
 	$udvaelg=trim($udvaelg);
 	if (substr($udvaelg,0,3)=='and') $udvaelg="where".substr($udvaelg, 3);
-	if ($sort=="logdate") $sort = $sort.", logtime";
 	if (!$udvaelg) $udvaelg="where fakturadate = '".date("Y-m-d")."' and"; #20160929 Tilføjet alt efter where
 	else $udvaelg=$udvaelg." and";
+	$art_filter = ($vis_saet) ? "(art = 'PO' or art like 'D%')" : "(art = 'PO')";
 	$x=0;
 	$id=array();
-	if ($vis_saet) $qtxt="select * from ordrer $udvaelg (art = 'PO' or art like 'D%') order by $sort limit 10000";
-	else $qtxt="select * from ordrer $udvaelg (art = 'PO') order by $sort limit 10000";
+	$qtxt="select * from ordrer $udvaelg $art_filter order by $order_by limit 10000";
 	$q = db_select("$qtxt",__FILE__ . " linje " . __LINE__);
 	while ($r=db_fetch_array($q)) {
 		$ordrestatus[$x]=$r['status'];
@@ -728,7 +754,7 @@ function udskriv($fakturadatoer,$logtimes,$afdelinger,$sort,$nysort,$idnumre,$fa
 						}
 
 						print "<td align=right>".$txt."<br></td>\n";
-						print "<td align=right>$ref[$x]<br></td>\n";
+						print "<td align=right class='ksWrap'>$ref[$x]<br></td>\n";
 						print "<td align=right>$dkksum[$x]<br></td>\n";
 					} else {
 						print "<td colspan='9'></td>\n";
@@ -786,8 +812,6 @@ function udskriv($fakturadatoer,$logtimes,$afdelinger,$sort,$nysort,$idnumre,$fa
 								}
 							}
 							print "<td align=right>" . $rabatrabat . "</td>\n";
-						} else {
-							print "<td align=right><br></td>\n";
 						}
 						// Round to whole øre first: an exchange order can leave a sub-øre remainder
 						// (e.g. 0.00084) that is not a real net sale and would explode the percentage.
@@ -799,7 +823,8 @@ function udskriv($fakturadatoer,$logtimes,$afdelinger,$sort,$nysort,$idnumre,$fa
 						}
 						print "<td align=right>" . dkdecimal($dg_percent, 2) . " %</td>\n";
 					} else {
-						print "<td align=right><br></td>\n";
+						// SST-1149: an extra payment line leaves Byttepenge, Rabat (when shown) and BA empty.
+						print "<td colspan='" . (($rabat_varenr && $vis_saet) ? 3 : 2) . "'></td>\n";
 					}
 					/* print "<td></td>"; */
 				}
@@ -809,6 +834,7 @@ function udskriv($fakturadatoer,$logtimes,$afdelinger,$sort,$nysort,$idnumre,$fa
 	if (!isset ($y)) $y = NULL;
 	return ($y);
 } #endfunction udskriv()
+
 ?>
 
 <?php

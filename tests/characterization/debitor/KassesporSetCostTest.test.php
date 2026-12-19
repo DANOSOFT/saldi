@@ -12,6 +12,7 @@
 // 20261117 CL/MMR SST-1017 The database part skips when the master-only TestDatabase helper is missing (live).
 // 20261119 CL/MMR SST-1017 Review: set head matched exactly as PHP does, on PostgreSQL and on MySQL/MariaDB with a PAD SPACE collation.
 //                 The MySQL test runs when SALDI_TEST_MYSQL_SOCKET is set. Negative net sales keep 0 % BA, with and without sets.
+// 20261218 CL/MMR SST-1149 An unknown sort now falls back to the page's new default, fakturadate desc (newest receipt first).
 
 declare(strict_types=1);
 
@@ -197,10 +198,10 @@ final class KassesporSetCostTest extends TestCase
             'sum desc' => 'sum desc',
             'tidspkt DESC' => 'tidspkt desc',
             'logdate' => 'logdate',
-            "id; drop table ordrer" => 'tidspkt desc',
+            "id; drop table ordrer" => 'fakturadate desc',
             "fakturanr desc, (select 1)" => 'fakturanr',
-            "(case when true then id end)" => 'tidspkt desc',
-            '' => 'tidspkt desc',
+            "(case when true then id end)" => 'fakturadate desc',
+            '' => 'fakturadate desc',
         ];
         foreach ($cases as $input => $expected) {
             $sort = $input;
