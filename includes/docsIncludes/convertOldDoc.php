@@ -60,38 +60,4 @@ if (file_exists($showDoc)) {
 	}
 } else alert("Move to $showDoc failed");
 
-/*
-print "<tr><td width='100%' valign = 'top' align='center'>";
-if($source == 'kassekladde'){
-
-	#print "<form enctype='multipart/form-data' action='documents.php?source=$source&sourceId=$sourceId&fokus=$fokus&showDoc=".urlencode($showDoc)."' method='POST'>";
-	print "<form enctype='multipart/form-data' action='documents.php?source=$source&sourceId=$sourceId&kladde_id=$kladde_id&bilag_id=$sourceId&fokus=$fokus&showDoc=".urlencode($showDoc)."' method='POST'>";
-}else{
-	print "<form enctype='multipart/form-data' action='documents.php?source=$source&sourceId=$sourceId&fokus=$fokus&showDoc=".urlencode($showDoc)."' method='POST'>";
-	
-}
-print "<input type='hidden' name='MAX_FILE_SIZE' value='100000000'>";
-print findtekst(1414, $sprog_id).":<br><br><input class='inputbox' name='uploadedFile' type='file' accept='.pdf,.jpg,.png'><br><br>";
-print "<input type='submit' value='".findtekst(1078, $sprog_id)."'>";
-print "</form>";
-#*******************
-$queryParameters = 
-	"sourceId=$sourceId"."&".
-	"kladde_id=$kladde_id"."&".
-	"source=$source"."&".
-	"bilag=$bilag"."&".
-	"fokus=$fokus"."&".
-	"bilag_id=$sourceId";
-
-
-// Generate the URL with the query parameters
-$targetPage = "docsIncludes/emailDoc.php?" . $queryParameters;
-
-
-echo '<a href="' . $targetPage . '">';
-print "<button id=\"emailD\">Email files</button>";
-echo '</a>';
-#****************
-print "</td></tr>";
-*/
 ?>

@@ -70,7 +70,6 @@ Pages that included `includes/online.php` without setting `$modulnr` were given 
 | debitor/update_payment_dates.php | `debitor.konti` | declared |
 | debitoripad/await.php | `any` | declared |
 | debitoripad/choose.php | `any` | declared |
-| docsIncludes/emailDoc.php | `any` | auto (directory/filename rule) |
 | finans/bankReconcile.php | `finans.kassekladde` | auto (directory/filename rule) |
 | finans/bankimport.php | `finans.kassekladde` | auto (directory/filename rule) |
 | finans/danlonimport.php | `finans.kassekladde` | auto (directory/filename rule) |
@@ -94,7 +93,6 @@ Pages that included `includes/online.php` without setting `$modulnr` were given 
 | finans/simuler.php | `finans.kassekladde` | auto (directory/filename rule) |
 | includes/betweenUpdates.php | `-` | skipped (master-admin layer / update files) |
 | includes/bilag.php | `any` | auto (directory/filename rule) |
-| includes/docsIncludes/emailDoc.php | `any` | auto (directory/filename rule) |
 | includes/docsIncludes/showDoc.php | `any` | auto (directory/filename rule) |
 | includes/documents.php | `any` | auto (directory/filename rule) |
 | includes/genberegn.php | `any` | auto (directory/filename rule) |
