@@ -18,6 +18,8 @@ namespace BilagFileHandlingFixture {
 		public static string $box6 = 'on';
 		/** @var array<int, string[]> The command lists handed to ncftpRun(); no FTP server is contacted. */
 		public static array $ftp = array();
+		/** @var string[] Every read query (db_select()). */
+		public static array $selects = array();
 		/** The id db_insert_id() returns when no journal table is kept ($lines null). */
 		public static int $insertId = 3;
 		/**
@@ -50,10 +52,30 @@ namespace BilagFileHandlingFixture {
 	}
 
 	// Shell calls are recorded, never run.
-	function system($command, &$code = null) { State::$shell[] = (string) $command; $code = 0; return ''; }
-	function exec($command, &$output = null, &$code = null) { State::$shell[] = (string) $command; $output = array(); $code = 0; return ''; }
-	function shell_exec($command) { State::$shell[] = (string) $command; return ''; }
-	function passthru($command, &$code = null) { State::$shell[] = (string) $command; $code = 0; return null; }
+	function system($command, &$code = null)
+	{
+		State::$shell[] = (string) $command;
+		$code = 0;
+		return '';
+	}
+	function exec($command, &$output = null, &$code = null)
+	{
+		State::$shell[] = (string) $command;
+		$output = array();
+		$code = 0;
+		return '';
+	}
+	function shell_exec($command)
+	{
+		State::$shell[] = (string) $command;
+		return '';
+	}
+	function passthru($command, &$code = null)
+	{
+		State::$shell[] = (string) $command;
+		$code = 0;
+		return null;
+	}
 	// Image tools are recorded, never run.
 	// External FTP: the commands are recorded and the file a «get» asks for is written into the work folder.
 	function ncftpRun($host, $user, $pass, $commands, $workDir, $logFile, $appendLog = false)
@@ -65,7 +87,11 @@ namespace BilagFileHandlingFixture {
 		return true;
 	}
 
-	function db_select($sql, $where) { return (string) $sql; }
+	function db_select($sql, $where)
+	{
+		State::$selects[] = (string) $sql;
+		return (string) $sql;
+	}
 	function db_fetch_array($sql)
 	{
 		if (strpos((string) $sql, "from grupper where art='bilag'") !== false) {
@@ -183,7 +209,8 @@ namespace {
 	 *                 The temp copy also clears hidden names and is not written when its name cannot be cleared or the folder is a link (SST-1080).
 	 *                 A read-only temp folder: no copy, nothing changed, no PHP warning (checked with a scoped handler, no @) (SST-1080).
 	 * 20261214 CL/MMR The read-only temp folder part runs only where chmod 0555 makes the folder unwritable; root in the CI container still writes there (SST-1080).
- * 20261219 CL/MMR Indsæt on two new lines in the same journal, voucher number and second: each line gets its own file and dokument (SST-1092).
+	 * 20261219 CL/MMR Indsæt on two new lines in the same journal, voucher number and second: each line gets its own file and dokument (SST-1092).
+	 *                 Read queries are logged in State::$selects, so the test can show that no line is looked up again; the one-line stubs with several statements are split (php-statements guardrail from master).
 	 */
 	final class bilagFileHandling extends TestCase
 	{
@@ -208,7 +235,7 @@ namespace {
 
 		protected function setUp(): void
 		{
-			State::$shell = State::$writes = State::$ftp = array();
+			State::$shell = State::$writes = State::$ftp = State::$selects = array();
 			State::$box6 = 'on';
 			State::$insertId = 3;
 			State::$lines = null;
@@ -731,7 +758,7 @@ namespace {
 			$this->assertCount(1, $second);
 			$this->assertSame('%PDF-1.4 first.pdf', file_get_contents($first[0]));
 			$this->assertSame('%PDF-1.4 second.pdf', file_get_contents($second[0]));
-			$this->assertSame(array(), preg_grep('/^select id from kassekladde/', State::$writes), 'no lookup query is written');
+			$this->assertSame(array(), preg_grep('/^select id from kassekladde/', State::$selects), 'the new line is not looked up again');
 		}
 
 		/** A new line whose insert returns no id gets no file and no dokument. */
