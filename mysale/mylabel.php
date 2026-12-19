@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- mysale/mylabel.php --- ver 5.1.1 --- 2026-11-13 ---
+// --- mysale/mylabel.php --- ver 5.1.1 --- 2026-12-17 ---
 // LICENS
 //
 // This program is free software. You can redistribute it and / or
@@ -46,6 +46,7 @@
 // 20260921 CDX/LH Retain ssl3 early label-condition default during master deployment.
 // 20260916 SS Declared $permission_key (roles & permissions, phase 3)
 // 20261113 CDX/NTR Align the file header with the release version and history conventions.
+// 20261217 CL/MMR SST-1020 The kommission item check takes the customer number with any number of digits (commissionItemNoAccount()), so kbsil10000 no longer gives «fejl i varenr».
 @session_start();
 $s_id = session_id();
 
@@ -310,7 +311,9 @@ $r = db_fetch_array(db_select($qtxt, __FILE__ . " linje " . __LINE__));
 $itemId = $r['id'];
 $itemNo = $r['varenr'];
 
-if (strlen($itemNo) != 9) {
+include_once(__DIR__ . '/../includes/commissionAccountNo.php');
+$itemAccount = commissionItemNoAccount($itemNo);
+if ($itemAccount === '' || $itemAccount !== (string)$account) {
 	echo "fejl i varenr $itemNo";
 	exit;
 }

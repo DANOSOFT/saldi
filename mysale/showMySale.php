@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- mysale/showMysale.php --- lap 5.0.0 --- 2026-08-27 ---
+// --- mysale/showMysale.php --- ver 5.1.1 --- 2026-12-17 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -31,6 +31,7 @@
 // 20260811 PHR Removed the routine that reversed the commission if it was less than 50%.
 // 20260827 PHR Fixed 'dvision by zero' error
 // 20260914 CDX/LH Port ssl3 commission reversal for pos_10 and pos_113 only.
+// 20261217 CL/MMR SST-1020 The customer's kommission items are found by kb___/kn___ + the account number, not by the number's ending, so account 1000 no longer sees the sales of kbsil11000.
 //
 if ($from) $from = usdate($from);
 if ($to) $to = usdate($to);
@@ -242,9 +243,9 @@ if ($custName && $access) {
 	}
 
 	$showNew = $showUsed = 0;
-	$qtxt ="select id from varer where varenr like 'kn%$account'";
+	$qtxt ="select id from varer where varenr like 'kn___" . db_escape_string($account) . "'";
 	if ($r = db_fetch_array(db_select($qtxt, __FILE__ . " linje " . __LINE__))) $showNew  = 1;
-	$qtxt ="select id from varer where varenr like 'kb%$account'";
+	$qtxt ="select id from varer where varenr like 'kb___" . db_escape_string($account) . "'";
 	if ($r = db_fetch_array(db_select($qtxt, __FILE__ . " linje " . __LINE__))) $showUsed = 1;
 	if (!$condition && $showNew == 1 && $showUsed == 0) $condition = 'new';
 	if ($myLabel) {
@@ -284,7 +285,7 @@ $fakturadate = $solgtArray = array();
 $qtxt = "select batch_salg.fakturadate,batch_salg.id,batch_salg.ordre_id,batch_salg.antal,batch_salg.pris,ordrelinjer.kostpris,";
 $qtxt .= "ordrelinjer.beskrivelse,ordrelinjer.barcode,ordrelinjer.vat_price,varer.kostpris as provision ";
 $qtxt .= "from varer,batch_salg,ordrelinjer where batch_salg.antal!=0 and varer.varenr like ";
-($condition == 'new') ? $qtxt .= "'kn%$account' " : $qtxt .= "'kb%$account' ";
+($condition == 'new') ? $qtxt .= "'kn___" . db_escape_string($account) . "' " : $qtxt .= "'kb___" . db_escape_string($account) . "' ";
 $qtxt .= "and batch_salg.vare_id=varer.id and batch_salg.fakturadate>='$dateFrom' and batch_salg.fakturadate<='$dateTo' ";
 $qtxt .= "and ordrelinjer.id=batch_salg.linje_id order by batch_salg.$sort";
 $q = db_select($qtxt, __FILE__ . " linje " . __LINE__);
