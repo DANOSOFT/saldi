@@ -46,6 +46,7 @@
 //                 Review: the two uploads use two sessions (one session serialises them) and a test-only trigger proves the overlap.
 // 20261218 CL/MMR SST-1076 Review: a file name with an invalid UTF-8 byte is stored or named in the message; a list as category or phase stops the upload.
 // 20261219 CL/MMR SST-1107 A description, category and phase from the database with " ' and < are shown in the voucher forms as they are and saved unchanged.
+//                 Review: the phase lists keep their one empty option, and a missing-key warning from the phase loops is no longer allowed.
 
 require_once __DIR__ . '/../support/CharacterizationTestCase.php';
 require_once __DIR__ . '/../../../includes/std_func.php'; // ifset()
@@ -67,8 +68,6 @@ final class SagerBilagRequestTest extends CharacterizationTestCase
 	private const KNOWN_PAGE_DIAGNOSTICS = [
 		// the phase lists read tjekliste.sub_id, which the table does not have
 		['bilag_sager.php', '/^Undefined array key "sub_id"$/', '/\$tjek_sub_id\[\$x\]=\$r\[\'sub_id\'\];/'],
-		// the phase <select> loops run to count() inclusive, one past the last phase
-		['bilag_sager.php', '/^Undefined array key \d+$/', '/\$tjek_punkt\[\$y\]/'],
 		// the category loops stop on the first missing key
 		['bilag_sager.php', '/^Undefined array key \d+$/', '/while \(\$sags_kat\[\$x\]\)/'],
 		// no category stored yet: $sags_kat is never set
@@ -853,6 +852,10 @@ final class SagerBilagRequestTest extends CharacterizationTestCase
 			$this->assertSame($beskrivelse, ifset($form, ['inputs', 'beskrivelse']), 'the description field shows the whole text');
 			$this->assertSame(['value' => $kategori, 'text' => $kategori], ifset($form, ['selects', 'kategori', 0]), 'the stored category, value and text');
 			$this->assertSame(['value' => $fase, 'text' => $fase], ifset($form, ['selects', 'bilag_fase', 0]), 'the stored phase, value and text');
+			// The phase loops run one past the last phase: that turn is the one empty option, after the other phases.
+			$faser = if_array($form['selects'], 'bilag_fase');
+			$this->assertSame(['value' => '', 'text' => ''], end($faser), 'the empty phase option comes last');
+			$this->assertCount(1, array_keys(array_column($faser, 'value'), '', true), 'one empty phase option');
 
 			// Saved as the browser sends the form back: nothing is cut off.
 			$this->request(
@@ -872,6 +875,9 @@ final class SagerBilagRequestTest extends CharacterizationTestCase
 			$form = self::formFields(ifset($out, 'html'));
 			$this->assertContains(['value' => $kategori, 'text' => $kategori], if_array($form['selects'], 'kategori'), 'the upload form\'s category');
 			$this->assertContains(['value' => $fase, 'text' => $fase], if_array($form['selects'], 'bilag_fase'), 'the upload form\'s phase');
+			$faser = if_array($form['selects'], 'bilag_fase');
+			$this->assertSame(['value' => '', 'text' => ''], ifset($faser, 0), 'the upload form\'s empty phase option comes first');
+			$this->assertCount(1, array_keys(array_column($faser, 'value'), '', true), 'the upload form has one empty phase option');
 
 			// The handbook folder's voucher form shows the whole description.
 			$out = $this->request('bilag_mappe.php', ['kilde' => 'sager', 'kilde_id' => $mappe, 'mappe_id' => $mappe, 'bilag_id' => $mappebilag]);

@@ -50,6 +50,7 @@
 //                 A refused file type stores nothing and shows the message.
 // 20261218 CL/MMR SST-1076 Review: the upload reads the file type from the name as posted and escapes the name with ENT_SUBSTITUTE, so a name with an invalid byte is stored, not skipped; a text field sent as a list stops the upload with a message.
 // 20261219 CL/MMR SST-1107 The voucher forms escape the description, the phases and the categories from the database in the page's charset, so a text with " ' or < is shown and saved unchanged.
+//                 Review: the phase lists read the phase with ifset(), as their loops run one past the last phase (the empty option).
 /**
  * Set by ../includes/online.php, included below:
  * @var string $db
@@ -338,12 +339,14 @@ function upload($kilde_id,$kilde,$bilag_id,$bilag,$fokus,$filnavn,$fase,$message
 	print "<tr><td>".findtekst('914|Beskrivelse', $sprog_id)."</td><td><input style=\"width:400px\" type=\"text\" name=\"beskrivelse\" value=\"".htmlspecialchars((string) $beskrivelse, ENT_QUOTES | ENT_SUBSTITUTE, $charset)."\"></td></tr>\n";
 	print "<tr><td>".findtekst('2836|Fase', $sprog_id)."</td><td><select style=\"width:400px\" name=\"bilag_fase\">\n";
 	for($y=0;$y<=count($tjek_id);$y++) {
-		$punktHtml = htmlspecialchars((string) $tjek_punkt[$y], ENT_QUOTES | ENT_SUBSTITUTE, $charset);
-		if ($bilag_status==$tjek_punkt[$y]) print "<option value=\"$punktHtml\">$punktHtml</option>";
+		$punkt = ifset($tjek_punkt, $y); // null one past the last phase: the empty option
+		$punktHtml = htmlspecialchars((string) $punkt, ENT_QUOTES | ENT_SUBSTITUTE, $charset);
+		if ($bilag_status==$punkt) print "<option value=\"$punktHtml\">$punktHtml</option>";
 	}
 	for($y=0;$y<=count($tjek_id);$y++) {
-		$punktHtml = htmlspecialchars((string) $tjek_punkt[$y], ENT_QUOTES | ENT_SUBSTITUTE, $charset);
-		if ($bilag_status!=$tjek_punkt[$y]) print "<option value=\"$punktHtml\">$punktHtml</option>";
+		$punkt = ifset($tjek_punkt, $y); // null one past the last phase: the empty option
+		$punktHtml = htmlspecialchars((string) $punkt, ENT_QUOTES | ENT_SUBSTITUTE, $charset);
+		if ($bilag_status!=$punkt) print "<option value=\"$punktHtml\">$punktHtml</option>";
 	}
 	print "</select></td></tr>\n";
 	if ($sags_kat[1]) {
@@ -523,12 +526,14 @@ function ret_bilag($bilag_id, $kilde, $kilde_id) {
 		//print "<tr><td>".findtekst('914|Beskrivelse', $sprog_id)."</td><td><b>$bilag_beskrivelse</b></td></tr>\n";
 		print "<tr><td>".findtekst('2836|Fase', $sprog_id)."</td><td><select style=\"width:400px\" name=\"bilag_fase\">\n";
 		for($y=0;$y<=count($tjek_id);$y++) {
-			$punktHtml = htmlspecialchars((string) $tjek_punkt[$y], ENT_QUOTES | ENT_SUBSTITUTE, $charset);
-			if ($bilag_fase==$tjek_punkt[$y]) print "<option value=\"$punktHtml\">$punktHtml&nbsp;</option>";
+			$punkt = ifset($tjek_punkt, $y); // null one past the last phase: the empty option
+			$punktHtml = htmlspecialchars((string) $punkt, ENT_QUOTES | ENT_SUBSTITUTE, $charset);
+			if ($bilag_fase==$punkt) print "<option value=\"$punktHtml\">$punktHtml&nbsp;</option>";
 		}
 		for($y=0;$y<=count($tjek_id);$y++) {
-			$punktHtml = htmlspecialchars((string) $tjek_punkt[$y], ENT_QUOTES | ENT_SUBSTITUTE, $charset);
-			if ($bilag_fase!=$tjek_punkt[$y]) print "<option value=\"$punktHtml\">$punktHtml&nbsp;</option>";
+			$punkt = ifset($tjek_punkt, $y); // null one past the last phase: the empty option
+			$punktHtml = htmlspecialchars((string) $punkt, ENT_QUOTES | ENT_SUBSTITUTE, $charset);
+			if ($bilag_fase!=$punkt) print "<option value=\"$punktHtml\">$punktHtml&nbsp;</option>";
 		}
 		print "</select></td></tr>\n";
 		if ($sags_kat[1]) {
