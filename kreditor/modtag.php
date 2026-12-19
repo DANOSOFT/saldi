@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- kreditor/modtag.php --- ver 5.1.1 --- 2026.12.18 ---
+// --- kreditor/modtag.php --- ver 5.1.1 --- 2026.12.19 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -62,9 +62,10 @@
 // 20261116 CL/MMR SST-1010 The stock log takes the unescaped name online.php now provides, so no second lookup can fail.
 //                 Where that name is missing and the online row cannot be read either, no stock log line is written and the reason is logged.
 // 20261218 CL/MMR SST-1084 reservation(): the new lot's id comes from its own insert (db_insert_id()), not from a lookup on line, order, date, quantity and rest, which two receipts on the same day can share.
-//                 Only a placeholder lot (antal NULL) is taken over by the receipt, found whatever order the reservation rows come in; a lot that was really received is no longer overwritten and the receipt gets a new lot.
-//                 The delivered sales the receipt counts (batch_salg_id > 0) end on whichever lot they point at, so a later receipt does not count them again; a pending reservation is never deleted, it moves to the new lot.
+//                 Only a placeholder lot (antal NULL) is taken over by the receipt; a lot that was really received is no longer overwritten, the receipt gets a new lot and the reservations on the old one still end.
 //                 Serial numbers move only when they are not on a lot yet (this receipt's). $batch_kob_id starts at 0 (no "Undefined variable" warning).
+// 20261219 CL/MMR SST-1084 reservation(): the placeholder lot is found whatever order the reservation rows come in, and every delivered sale the receipt counts (batch_salg_id > 0) ends, on whichever lot it points at, so a later receipt does not count it again.
+//                 A pending reservation is never deleted: only this purchase line's pending rows move onto the receipt's lot (a sale also reserved against another purchase line keeps that row), and the marker is cleared on the moved rows only.
 /**
  * Injected by ../includes/online.php, included below (unescaped user name of this session; set since #1033,
  * absent on older code, where the stock log reads the name from the online row instead):
@@ -555,11 +556,13 @@ function reservation($linje_id, $leveres, $vare_id, $serienr,$lager) {
 	// received lot, so they end and the next receipt does not count them again. A pending reservation (batch_salg_id < 0)
 	// is never deleted here: it is moved onto this receipt's lot below.
 	db_modify("delete from reservation where linje_id=$linje_id and (batch_salg_id>0 or (batch_kob_id=$batch_kob_id and (batch_salg_id is null or batch_salg_id=0)))",__FILE__ . " linje " . __LINE__);
+	// Only this purchase line's pending rows move onto the receipt's lot: a sale line can also be reserved against
+	// another purchase line (same negative batch_salg_id), and that row waits for its own receipt.
 	$query = db_select("select batch_salg_id from reservation where linje_id=$linje_id and batch_salg_id<0",__FILE__ . " linje " . __LINE__);
 	while ($row = db_fetch_array($query)) {
-		db_modify("update reservation set linje_id=$row[batch_salg_id]*-1, batch_kob_id=$batch_kob_id where batch_salg_id=$row[batch_salg_id]",__FILE__ . " linje " . __LINE__); 
+		$pendingId = (int)$row['batch_salg_id'];
+		db_modify("update reservation set linje_id=-($pendingId), batch_kob_id=$batch_kob_id, batch_salg_id=0 where linje_id=$linje_id and batch_salg_id=$pendingId",__FILE__ . " linje " . __LINE__);
 	}
-	db_modify("update reservation set batch_salg_id = 0 where batch_kob_id =$batch_kob_id",__FILE__ . " linje " . __LINE__); 
 
 	if ($serienr) {
 		// Only this receipt's serial numbers (not yet on a lot); earlier receipts' numbers stay on their own lot.
