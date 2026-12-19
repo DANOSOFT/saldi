@@ -1,0 +1,47 @@
+name: Forward-port live fixes
+
+on:
+  pull_request_target:
+    types: [closed]
+    branches: [live]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: forward-port-live-${{ github.event.pull_request.number }}
+  cancel-in-progress: false
+
+jobs:
+  forward-port:
+    if: >-
+      github.repository == 'DANOSOFT/saldi' &&
+      github.event.pull_request.merged &&
+      !startsWith(github.event.pull_request.head.ref, 'release/') &&
+      !contains(github.event.pull_request.labels.*.name, 'release') &&
+      !contains(github.event.pull_request.labels.*.name, 'live-only')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Check out the trusted workflow revision
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: ${{ github.workflow_sha }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Get a Saldi GitHub App token
+        id: app
+        uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
+        with:
+          client-id: ${{ vars.FORWARD_PORT_APP_CLIENT_ID }}
+          private-key: ${{ secrets.FORWARD_PORT_APP_PRIVATE_KEY }}
+          permission-contents: write
+          permission-pull-requests: write
+
+      - name: Open or link the master pull request
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+        run: |
+          gh auth setup-git
+          python3 .github/scripts/forward-port-live.py
