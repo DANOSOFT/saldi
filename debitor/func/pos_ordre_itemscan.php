@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// -------- debitor/func/pos_ordre_itemscan.php ---- ver 5.1.1 -- 2026.12.14 --
+// -------- debitor/func/pos_ordre_itemscan.php ---- ver 5.1.1 -- 2026.12.17 --
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -72,13 +72,15 @@
 // 20261130 CL/MMR MB-179 Opening a posted sale no longer stores the missing sale time for a user with read-only POS rights.
 //                 The time is still shown; a user with write rights stores it on the order as before.
 // 20261214 CL/SS MB-222 The "er udgået" alert uses item_is_closed(), as the item card and the item list do.
+// 20261217 CL/MMR SST-1137 The salesperson ($ref) on an open order is the unescaped user name, escaped once in the user lookup.
+//                 vareopslag() escapes it itself, so a name with an apostrophe no longer gives an SQL error or department 0.
 
 require_once __DIR__ . '/../../includes/stdFunc/itemClosed.php';
 
 function varescan($id,$momssats,$varenr_ny,$antal_ny,$pris_ny,$beskrivelse_ny,$rabat_ny,$lager_ny) {
 	print "\n<!-- Function varescan (start)-->\n";
 	global $afd_navn,$afslut;
-	global $barcode,$beskrivelse_old,$betalingsbet,$betvaluta,$bordnr,$brugernavn;
+	global $barcode,$beskrivelse_old,$betalingsbet,$betvaluta,$bordnr,$brugernavn,$brugernavn_raw;
 	global $db,$difkto;
 	global $credit_type; #20210813
 	global $fokus;
@@ -137,7 +139,7 @@ function varescan($id,$momssats,$varenr_ny,$antal_ny,$pris_ny,$beskrivelse_ny,$r
 					db_modify("update ordrer set tidspkt = '$tmp' where id = '" . (int) $id . "'",__FILE__ . " linje " . __LINE__);
 				}
 			}
-		} else $ref=$brugernavn;
+		} else $ref = isset($brugernavn_raw) ? (string) $brugernavn_raw : $brugernavn; // SST-1137: unescaped, see the lookup below
 		if ($bordnr || $bordnr=='0') { #20150415
 			$r = db_fetch_array(db_select("select box2,box3,box4,box7,box10 from grupper where art = 'POS' and kodenr='2' and fiscal_year = '$regnaar'",__FILE__ . " linje " . __LINE__));
 			($r['box7'])?$bord=explode(chr(9),$r['box7']):$bord=NULL;
@@ -167,7 +169,7 @@ function varescan($id,$momssats,$varenr_ny,$antal_ny,$pris_ny,$beskrivelse_ny,$r
 		}
 
 		if ($ref) {
-			if ($r=db_fetch_array(db_select("select ansat_id from brugere where brugernavn = '$ref'",__FILE__ . " linje " . __LINE__))) {
+			if ($r=db_fetch_array(db_select("select ansat_id from brugere where brugernavn = '" . db_escape_string($ref) . "'",__FILE__ . " linje " . __LINE__))) {
 				$ansat_id=$r['ansat_id']*1;
 				if ($r=db_fetch_array(db_select("select navn from ansatte where id = '$ansat_id'",__FILE__ . " linje " . __LINE__))) $ref=$r['navn'];
 			}
