@@ -1,5 +1,6 @@
 <?php
 // 20261218 CDX/ASR Booking is opt-in in the runtime, settings, Assist and the first admin toggle.
+// 20261219 CDX/ASR Exercise repeat and stale activations, expiry preservation and AJAX desired-state validation.
 
 declare(strict_types=1);
 
@@ -24,7 +25,11 @@ final class BookingLicenseDefaultsTest extends TestCase
         self::assertSame(0, proc_close($process), $errors . $output);
         self::assertSame('', $errors);
         $lines = explode("\n", trim($output));
-        return json_decode(end($lines), true, 512, JSON_THROW_ON_ERROR);
+        $answer = json_decode(end($lines), true, 512, JSON_THROW_ON_ERROR);
+        if ($input['mode'] === 'admin_set') {
+            $answer['result'] = json_decode($lines[0], true, 512, JSON_THROW_ON_ERROR);
+        }
+        return $answer;
     }
 
     /** @return array<string, array{0: string, 1: array}> */
@@ -102,27 +107,77 @@ final class BookingLicenseDefaultsTest extends TestCase
         }
     }
 
-    public function testFirstAdminToggleEnablesBookingAndKeepsOtherDefaults(): void
+    public function testAdminActivationIsIdempotentForNewAndAlreadyEnabledBooking(): void
     {
-        $answer = $this->runFixture(array('mode' => 'toggle', 'feature' => 'booking'));
-        self::assertTrue($answer['result']);
-        self::assertCount(1, $answer['writes']);
-        self::assertStringContainsString("VALUES (17, 'booking', true)", $answer['writes'][0]);
-        foreach (array('lager', 'kreditor') as $feature) {
-            $answer = $this->runFixture(array('mode' => 'toggle', 'feature' => $feature));
-            self::assertFalse($answer['result']);
-            self::assertStringContainsString("VALUES (17, '$feature', false)", $answer['writes'][0]);
+        foreach (array('postgres', 'mysql', 'mysqli') as $driver) {
+            foreach (array(array(), array(array('id' => 5, 'regnskab_id' => 17, 'feature_key' => 'booking', 'enabled' => 't', 'expires_at' => null))) as $rows) {
+                $answer = $this->runFixture(array('mode' => 'set', 'feature' => 'booking', 'states' => array(true, true), 'rows' => $rows, 'db_type' => $driver));
+                self::assertCount(1, $answer['rows'], 'Retries and stale off views must keep a single active grant.');
+                self::assertSame($answer['result'][0], $answer['result'][1]);
+                self::assertTrue($answer['result'][0]['enabled']);
+                self::assertTrue($answer['result'][0]['new_state']);
+                foreach ($answer['writes'] as $sql) {
+                    self::assertStringContainsString($driver === 'postgres' ? 'ON CONFLICT (regnskab_id, feature_key)' : 'ON DUPLICATE KEY UPDATE', $sql);
+                }
+            }
         }
     }
 
-    public function testAdminToggleReversesAnExplicitBookingFlag(): void
+    public function testAdminCanSetBothStatesWithoutChangingOtherFeatureDefaults(): void
     {
-        foreach (array('t' => false, 'f' => true, '1' => false, '0' => true) as $stored => $expected) {
-            $rows = array(array('id' => 5, 'regnskab_id' => 17, 'feature_key' => 'booking', 'enabled' => (string) $stored, 'expires_at' => null));
-            $answer = $this->runFixture(array('mode' => 'toggle', 'feature' => 'booking', 'rows' => $rows));
-            self::assertSame($expected, $answer['result']);
-            self::assertCount(1, $answer['writes']);
-            self::assertStringContainsString('UPDATE license_features SET enabled = ' . ($expected ? 'true' : 'false'), $answer['writes'][0]);
+        foreach (array('booking', 'lager', 'kreditor') as $feature) {
+            foreach (array('t', 'f', '1', '0') as $stored) {
+                $rows = array(array('id' => 5, 'regnskab_id' => 17, 'feature_key' => $feature, 'enabled' => $stored, 'expires_at' => null));
+                $answer = $this->runFixture(array('mode' => 'set', 'feature' => $feature, 'states' => array(false, false, true), 'rows' => $rows));
+                self::assertSame(array(false, false, true), array_column($answer['result'], 'new_state'));
+            }
+        }
+    }
+
+    public function testAdminActivationKeepsExpiryAndReportsEffectiveAccess(): void
+    {
+        foreach (array('2000-01-01' => false, '2999-01-01' => true) as $expires => $effective) {
+            foreach (array('t', 'f') as $stored) {
+                $rows = array(array('id' => 5, 'regnskab_id' => 17, 'feature_key' => 'booking', 'enabled' => $stored, 'expires_at' => $expires));
+                $answer = $this->runFixture(array('mode' => 'set', 'feature' => 'booking', 'states' => array(true, true), 'rows' => $rows));
+                foreach ($answer['result'] as $state) {
+                    self::assertSame(array('enabled' => true, 'new_state' => $effective, 'expired' => !$effective, 'expires_at' => $expires), $state);
+                }
+                self::assertSame($expires, $answer['rows'][0]['expires_at']);
+                foreach ($answer['writes'] as $sql) {
+                    self::assertStringNotContainsString('expires_at', $sql, 'The quick action must not extend an existing grant.');
+                }
+            }
+        }
+    }
+
+    public function testBothAdminAjaxControllersRequireAnExplicitBooleanAndKnownFeature(): void
+    {
+        $invalid = array(null, 0, 1, 'true', 'false', array());
+        foreach (array('admin_panel', 'operator_panel') as $panel) {
+            foreach ($invalid as $enabled) {
+                $answer = $this->runFixture(array('mode' => 'admin_set', 'panel' => $panel, 'request' => array('regnskab_id' => 17, 'feature_key' => 'booking', 'enabled' => $enabled)));
+                self::assertSame(400, $answer['status']);
+                self::assertArrayHasKey('error', $answer['result']);
+                self::assertSame(array(), $answer['writes']);
+            }
+            foreach (array(array('regnskab_id' => 17, 'feature_key' => 'booking'), array('regnskab_id' => 17, 'feature_key' => 'unknown', 'enabled' => true)) as $request) {
+                $answer = $this->runFixture(array('mode' => 'admin_set', 'panel' => $panel, 'request' => $request));
+                self::assertSame(400, $answer['status']);
+                self::assertSame(array(), $answer['writes']);
+            }
+        }
+    }
+
+    public function testBothAdminAjaxControllersReturnExpiryAwareStatus(): void
+    {
+        foreach (array('admin_panel', 'operator_panel') as $panel) {
+            foreach (array(null, '2000-01-01') as $expires) {
+                $rows = array(array('id' => 5, 'regnskab_id' => 17, 'feature_key' => 'booking', 'enabled' => 't', 'expires_at' => $expires));
+                $answer = $this->runFixture(array('mode' => 'admin_set', 'panel' => $panel, 'request' => array('regnskab_id' => 17, 'feature_key' => 'booking', 'enabled' => true), 'rows' => $rows));
+                self::assertSame(array('success' => true, 'enabled' => true, 'new_state' => $expires === null, 'expired' => $expires !== null, 'expires_at' => $expires), $answer['result']);
+                self::assertSame($expires, $answer['rows'][0]['expires_at']);
+            }
         }
     }
 

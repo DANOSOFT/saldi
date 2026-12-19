@@ -1,5 +1,6 @@
 <?php
 // 20261218 CDX/ASR Assist advertises booking only when an administrator explicitly enabled its licence.
+// 20261219 CDX/ASR Read Assist licences from the master database after online.php selects the tenant.
 /**
  * SALDI Assist: kontekst-token (referenceimplementation).
  *
@@ -206,7 +207,8 @@ function saldi_assist_licence_rows($regnskab_id): array
     // Uden licenstabellen er kun standardmodulerne tilladt.
     $exists = @db_select(
         "SELECT 1 FROM information_schema.tables WHERE table_name = 'license_features'",
-        __FILE__ . ' linje ' . __LINE__
+        __FILE__ . ' linje ' . __LINE__,
+        true
     );
     if (!$exists || !db_fetch_array($exists)) {
         return array_values($defaults);
@@ -214,7 +216,7 @@ function saldi_assist_licence_rows($regnskab_id): array
     $id = (int)$regnskab_id;
     $qtxt = 'SELECT feature_key, enabled, expires_at FROM license_features'
         . ' WHERE regnskab_id = ' . $id;
-    $q = @db_select($qtxt, __FILE__ . ' linje ' . __LINE__);
+    $q = @db_select($qtxt, __FILE__ . ' linje ' . __LINE__, true);
     if ($q) {
         while ($r = db_fetch_array($q)) {
             // En eksplicit raekke (ogsaa en slaaet-fra) erstatter standarden.

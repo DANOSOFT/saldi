@@ -6,7 +6,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- admin/operator_panel.php --- ver 5.1.1 --- 2026-12-18 ---
+// --- admin/operator_panel.php --- ver 5.1.1 --- 2026-12-19 ---
 // 20261012 CL/ASR Operator copy of admin/admin_panel.php for Saldi staff only (vr_require_operator). The original page is
 //                  unchanged for bookkeepers and everyone else; this copy carries the operator panel's changes.
 // LICENSE
@@ -46,6 +46,7 @@
 //                 The Brugere tab writes twofactor as true/false, which MySQL/MariaDB accepts for its tinyint column, and the ledger's database is selected after db_connect() (db_connect_database()).
 //                 The legacy licence flags are only read and written where the install has a license_features table.
 // 20261218 CDX/ASR Booking starts disabled; the first admin toggle grants it explicitly.
+// 20261219 CDX/ASR Save explicit licence states on retries and display expired grants as unavailable.
 
 ob_start();
 @session_start();
@@ -147,7 +148,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     }
 }
 
-// Handle AJAX License toggle
+// Handle AJAX License state update
 if (isset($_GET['ajax_license_toggle']) && $_SERVER['REQUEST_METHOD'] === 'POST' && db_table_exists('license_features')) {
     while (ob_get_level()) { ob_end_clean(); }
     header('Content-Type: application/json');
@@ -155,13 +156,14 @@ if (isset($_GET['ajax_license_toggle']) && $_SERVER['REQUEST_METHOD'] === 'POST'
     $reg_id = (int)($input['regnskab_id'] ?? 0);
     $feature = is_string($input['feature_key'] ?? null) ? $input['feature_key'] : '';
 
-    if (!$reg_id || !isset($available_features[$feature])) {
+    if (!$reg_id || !isset($available_features[$feature]) || !is_bool($input['enabled'] ?? null)) {
+        http_response_code(400);
         echo json_encode(['error' => 'Mangler parametre']);
         exit;
     }
 
-    $enabled = feature_license_toggle($reg_id, $feature);
-    echo json_encode(['success' => true, 'new_state' => $enabled]);
+    $licenseState = feature_license_set_enabled($reg_id, $feature, $input['enabled']);
+    echo json_encode(array_merge(array('success' => true), $licenseState));
     exit;
 }
 

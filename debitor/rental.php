@@ -22,9 +22,10 @@
 //
 // Copyright (c) 2020-2026 Danosoft ApS
 // ----------------------------------------------------------------------
-// 20261218 CDX/ASR Require an explicit booking licence before booking access, loading it before online.php switches databases.
-/*print "<!-- debitor/rental.php -->\n"*/;
 // 20220926 MSC - Implementing new design
+// 20261218 CDX/ASR Require an explicit booking licence before booking access, loading it before online.php switches databases.
+
+/*print "<!-- debitor/rental.php -->\n"*/;
 
 ob_start();
 @session_start();
