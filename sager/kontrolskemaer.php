@@ -2,7 +2,7 @@
 	@session_start();	# Skal angives oeverst i filen??!!
 	$s_id=session_id();
 
-// ------ sager/kontrolskemaer.php-------ver 5.1.1 ------2026-11-20------07:30---------
+// ------ sager/kontrolskemaer.php-------ver 5.1.1 ------2026-12-18------07:30---------
 // LICENS
 //
 // Dette program er fri software. Du kan gendistribuere det og / eller
@@ -28,6 +28,13 @@
 // 20261103 CL/MMR SD-799 The page title, the "by" labels, the task names and the search suggestion labels follow the user's language.
 // 20261104 LOE SST-940 Format datotid through datotidTilTekst(), so a text date cannot stop the report.
 // 20261120 CL/MMR MB-158 «funktion» only selects one of the page's own views; any other value shows the list.
+// 20261218 CL/MMR SST-973 A user without the case right gets a no-access message instead of an empty page.
+
+/**
+ * Injected by ../includes/online.php, included below:
+ * @var string|null $sag_rettigheder
+ * @var int $sprog_id
+ */
 
 	$bg     = "nix";
 	$header = 'nix';
@@ -113,6 +120,8 @@ print "<!DOCTYPE HTML PUBLIC \"-//W3C//DTD HTML 4.01 Transitional//EN\" \"http:/
 			include ("../includes/sagsmenu.php");
 			
 			
+			// Uden rettigheden får brugeren en forklaring i stedet for en tom side
+			if (!substr((string)$sag_rettigheder,2,1)) print "<div class=\"maincontent\"><p><i>".findtekst('5548|Du har ikke adgang til denne funktion. Kontakt din administrator.', $sprog_id)."</i></p>\n";
 			if (substr($sag_rettigheder,2,1)) $funktion($skema_id);
 			print "</div><!-- end of maincontent -->
 			</div><!-- end of wrapper -->  
