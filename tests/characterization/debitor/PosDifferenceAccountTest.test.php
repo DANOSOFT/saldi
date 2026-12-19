@@ -16,6 +16,8 @@
 //   and a sale without a difference is posted as before.
 // - The day close refuses the count for a till whose value is not an account, and rolls back when bogfor_nu() refuses a
 //   sale, so nothing is saved, not the POS event either.
+// - The day close of a till without a difference account refuses a count with a cash difference before anything is posted
+//   (SST-1172: the difference was left out without a word); a count without a difference closes as before.
 // - The closing øre correction (# 201701004) of a POS sale is posted only on a D or S account in the year's chart.
 // - bogfor_nu() called without a transaction of the caller's own posts in one of its own: a refusal at any point leaves the
 //   sale, its payment rows (also those it writes for a sale without them), the postings and the balances as they were. A
@@ -28,6 +30,7 @@
 // 20261216 CL/MMR Batches from one and from several tills, a failed write and an exception in a direct call (Codex round 2).
 // 20261216 CL/MMR A COMMIT the database refuses (Codex round 3).
 // 20261217 CL/MMR A heading (H) or sum account (Z) as the difference or øre account is refused (review on PR #1404).
+// 20261219 CL/MMR SST-1172 The day close of a till without a difference account: a cash difference refuses the count, none posts as before.
 
 declare(strict_types=1);
 
@@ -525,5 +528,38 @@ final class PosDifferenceAccountTest extends TestCase
             $close['alerts'] ?? null);
         $this->assertNothingWritten($id, 4, $close);
         self::assertSame(0, $this->rowCount('SELECT count(*) AS n FROM pos_events'), 'not the POS event either');
+    }
+
+    // ------------------------------------------------------------------ SST-1172: a cash difference without a difference account
+
+    public function testTheDayCloseOfATillWithoutADifferenceAccountRefusesACashDifferenceAndSavesNothing(): void
+    {
+        $id = $this->sale(4, 100.00);
+        $close = $this->runner('close', '4', $this->regnstart(), '10');
+        self::assertTrue($close['exit'], 'the close stops with a message');
+        self::assertSame(["Kasseoptællingen er ikke bogført. Kasse 4 har en kassedifference på 10,00, men ingen differencekonto.\n"
+            . 'Intet er bogført. Angiv kassens differencekonto under Kasser & konti, og godkend kasseoptællingen igen.'], $close['alerts'] ?? null);
+        $this->assertNothingWritten($id, 4, $close);
+        self::assertSame(0, $this->rowCount('SELECT count(*) AS n FROM pos_events'), 'not the POS event either');
+    }
+
+    public function testTheDayCloseOfATillWithoutADifferenceAccountAndWithoutACashDifferencePostsAsBefore(): void
+    {
+        $id = $this->sale(4, 100.00);
+        $close = $this->runner('close', '4', $this->regnstart(), '0');
+        self::assertFalse($close['exit'], 'the close returns: ' . json_encode($close));
+        self::assertSame(4, $this->orderStatus($id), 'the sale is posted');
+        self::assertSame(125.00, $this->postings(4)[self::TILL] ?? null, 'the till takes the sale');
+        self::assertGreaterThan(0, $this->rowCount('SELECT count(*) AS n FROM pos_events WHERE cash_register_id = 4'), 'the close saves its POS events');
+    }
+
+    public function testTheDayCloseOfATillWithAValidDifferenceAccountPostsTheCashDifferenceAsBefore(): void
+    {
+        $id = $this->sale(1, 100.00);
+        $close = $this->runner('close', '1', $this->regnstart(), '10');
+        self::assertFalse($close['exit'], 'the close returns: ' . json_encode($close));
+        self::assertSame(4, $this->orderStatus($id));
+        self::assertSame(-10.00, $this->postings(1)[self::DIFFERENCE] ?? null, 'the difference account takes the 10.00 counted too much');
+        self::assertSame(135.00, $this->postings(1)[self::TILL] ?? null, 'the till takes the sale and the difference');
     }
 }

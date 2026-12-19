@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- debitor/pos_ordre.php --- ver 5.1.1 --- 2026.12.17 ---
+// --- debitor/pos_ordre.php --- ver 5.1.1 --- 2026.12.19 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -165,6 +165,7 @@
 // 20261216 CL/MMR SST-1090: function posbogfor: a difference account (POS box9) that is not an account in the year's chart refuses the count before anything is posted.
 //                 A sale that bogfor_nu() refuses rolls the close back, so nothing is saved, not the POS event either.
 // 20261217 CL/MMR SST-1090: function posbogfor: a heading or sum account as the difference account is refused as well (review).
+// 20261219 CL/MMR SST-1172: function posbogfor: a cash difference on a till without a difference account refuses the count before anything is posted, instead of leaving the difference out without a word.
 @session_start();
 $s_id = session_id();
 ob_start();
@@ -2759,6 +2760,16 @@ function posbogfor($kasse, $regnstart, $reportNumber, $cashCountSignature = null
 		transaktion('rollback');
 		openingCarryUnlock();
 		$txt = "Kasseoptællingen er ikke bogført. Kasse $kasse: differencekontoen " . pos_account_display($diffkonto) . " er ikke en drifts- eller statuskonto i kontoplanen for regnskabsåret.\nIntet er bogført. Ret kassens differencekonto under Kasser & konti, og godkend kasseoptællingen igen.";
+		echo "<br>Svar " . nl2br(posTextHtml($txt)) . "<br>\n";
+		print "<script>alert(" . json_encode(posTextUtf8($txt), JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT) . ");</script>\n";
+		exit;
+	}
+	# 20261219 SST-1172 A cash difference on a till without a difference account refuses the count the same way: the posting
+	# of the difference below needs the account, and was skipped without a word, so the posted till balance was wrong.
+	if ($kassekonto && $diffkonto === '' && $kassediff) {
+		transaktion('rollback');
+		openingCarryUnlock();
+		$txt = "Kasseoptællingen er ikke bogført. Kasse $kasse har en kassedifference på " . dkdecimal($kassediff, 2) . ", men ingen differencekonto.\nIntet er bogført. Angiv kassens differencekonto under Kasser & konti, og godkend kasseoptællingen igen.";
 		echo "<br>Svar " . nl2br(posTextHtml($txt)) . "<br>\n";
 		print "<script>alert(" . json_encode(posTextUtf8($txt), JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT) . ");</script>\n";
 		exit;
