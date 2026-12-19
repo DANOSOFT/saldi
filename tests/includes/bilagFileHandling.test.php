@@ -172,6 +172,7 @@ namespace {
 	 * 20261219 CL/MMR No pool rename replaces another file, and a file's own .desc goes along; Ret filnavn onto a taken name changes nothing and says so (SST-1086).
 	 *                 The one-line stubs with several statements are split, one statement per line (php-statements guardrail from master).
 	 *                 A move onto a taken name is silent, a move into a missing folder shows its warning (SST-1086).
+	 *                 Codex round 1: the own .desc never goes to a base name another file has; a kept name with ? is encoded in the frame; a failed move is not called a taken name (SST-1086).
 	 */
 	final class bilagFileHandling extends TestCase
 	{
@@ -1060,6 +1061,75 @@ namespace {
 			foreach ($files as $file) $this->assertSame($file, file_get_contents($this->pool($file)));
 			$this->assertStringContainsString('name="puljefil" value="a.pdf"', $output);
 			$this->assertStringContainsString('alert(&quot;a.pdf er ikke omd\\u00f8bt til b.pdf', $output);
+		}
+
+		/**
+		 * SST-1086 (Codex round 1): a file's own .desc is not moved to a base name another file already has (b.jpg for
+		 * b.pdf, or an extensionless b), by Ret filnavn or by an automatic rename: both pairs stay as they were and Ret
+		 * filnavn says so. A file without its own .desc may still get that base name.
+		 */
+		public function testTheOwnDescNeverGoesToABaseNameAnotherFileHas(): void
+		{
+			foreach (array('a.pdf', 'a.desc', 'b.jpg') as $file) file_put_contents($this->pool($file), $file);
+			$_POST = array('rename' => 'Ret filnavn', 'puljefil' => 'a.pdf', 'newFileName' => 'b', 'csrf_token' => 'synthetic-token');
+			$output = $this->browse('a.pdf');
+			$this->assertSame(array('a.desc', 'a.pdf', 'b.jpg'), $this->poolEntries());
+			foreach (array('a.pdf', 'a.desc', 'b.jpg') as $file) $this->assertSame($file, file_get_contents($this->pool($file)));
+			$this->assertStringContainsString('alert(&quot;a.pdf er ikke omd\\u00f8bt til b.pdf: navnet, dets .desc eller en anden fil med samme navn', $output);
+			$pool = '../documents/' . self::DB . '/pulje';
+			file_put_contents($this->pool('c'), 'c');
+			$this->assertFalse(bilagPoolMove($pool, 'a.pdf', 'c.pdf'), 'an extensionless c is the base c');
+			unlink($this->pool('a.desc'));
+			$this->assertTrue(bilagPoolMove($pool, 'a.pdf', 'b.pdf'), 'without its own .desc the file may join b.jpg');
+			$this->assertSame(array('b.jpg', 'b.pdf', 'c'), $this->poolEntries());
+			foreach (array('x y.pdf', 'x y.desc', 'x_y.jpg') as $file) file_put_contents($this->pool($file), $file);
+			$this->assertSame(array(), bilagPoolRenameSpaces($this->pool()));
+			$this->assertSame('x y.desc', file_get_contents($this->pool('x y.desc')));
+			$this->assertFileDoesNotExist($this->pool('x_y.desc'));
+		}
+
+		/**
+		 * SST-1086 (Codex round 1): a name kept with ? (its _ name was taken) is shown in the frame with the name encoded,
+		 * so the address does not end at the ?.
+		 */
+		public function testAKeptNameWithAQuestionMarkIsEncodedInTheFrame(): void
+		{
+			file_put_contents($this->pool('a?b.pdf'), 'question');
+			file_put_contents($this->pool('a_b.pdf'), 'underscore');
+			$output = $this->browse('a?b.pdf');
+			$this->assertSame(array('a?b.pdf', 'a_b.pdf'), $this->poolEntries());
+			$this->assertStringContainsString('src="../documents/' . self::DB . '/pulje/a%3Fb.pdf"', $output);
+			$this->assertSame('question', file_get_contents($this->pool('a?b.pdf')));
+			$this->assertSame('underscore', file_get_contents($this->pool('a_b.pdf')));
+		}
+
+		/**
+		 * SST-1086 (Codex round 1): Ret filnavn that fails for another reason than a taken name (here the .desc's new name
+		 * is too long for the file system) is rolled back and says the file could not be moved, not that the name is taken;
+		 * the file system's own warning is still shown.
+		 */
+		public function testRetFilnavnThatFailsSaysSoAndNotThatTheNameIsTaken(): void
+		{
+			file_put_contents($this->pool('a.pdf'), 'a.pdf');
+			file_put_contents($this->pool('a.desc'), 'a.desc');
+			$warnings = array();
+			set_error_handler(function (int $errno, string $message) use (&$warnings): bool {
+				$warnings[] = $message;
+				return true;
+			});
+			try {
+				$_POST = array('rename' => 'Ret filnavn', 'puljefil' => 'a.pdf', 'newFileName' => str_repeat('b', 251), 'csrf_token' => 'synthetic-token');
+				$output = $this->browse('a.pdf');
+			} finally {
+				restore_error_handler();
+			}
+			$this->assertSame(array('a.desc', 'a.pdf'), $this->poolEntries());
+			$this->assertSame('a.pdf', file_get_contents($this->pool('a.pdf')));
+			$this->assertStringContainsString(': filen kunne ikke flyttes.', $output);
+			$this->assertStringNotContainsString('findes allerede', $output);
+			$this->assertNotEmpty(array_filter($warnings, function (string $warning): bool {
+				return stripos($warning, 'File name too long') !== false;
+			}));
 		}
 
 		/** SST-1086: a .desc that another file with the same base name shares stays under that base name. */

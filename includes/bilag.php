@@ -53,6 +53,7 @@
 // 20261210 CL/MMR SST-1080 vis_bilag keeps the voucher's own name for the copy in temp (also with ", $ or `), now that external FTP is fetched without a shell (SST-1052); the name in the frame's address is URL-encoded.
 // 20261211 CL/MMR SST-1080 A pool request for another kilde than the cash journal is refused (bilagPoolRefused(), 403) before anything changes; the pool's cash-journal key no longer reaches orders or Historik.
 // 20261219 CL/MMR SST-1086 Gennemse shows a message when Ret filnavn is refused because the name or its .desc is taken, or when a .desc could not follow its file (bilagPoolMoveErrors()).
+//                 The frame's address carries the pool file's name URL-encoded, so a name kept with ? (its _ name was taken) opens.
 @session_start();
 $s_id=session_id();
 $css="../css/standard.css";
@@ -582,7 +583,9 @@ function gennemse($kilde_id,$kilde,$bilag_id,$bilag,$fokus,$filnavn,$puljefil,$n
 	if ($puljefil) {
 		if ($google_docs) $src="http://docs.google.com/viewer?url=$fullName&embedded=true";
 		else $src=$tmp;
-		print "<iframe style=\"width:100%;height:100%\" src=\"$fullName\" frameborder=\"0\">";
+		// The pool file's name goes into the address encoded, so a kept name with ? or # still opens (SST-1086).
+		$frameSrc = "../$nfs_mappe/$db/pulje/" . rawurlencode($puljefil);
+		print "<iframe style=\"width:100%;height:100%\" src=\"" . htmlspecialchars($frameSrc, ENT_QUOTES) . "\" frameborder=\"0\">";
 		print "</iframe></td></tr>\n";
 	}
 	print "</tbody></table></td></tr>\n";

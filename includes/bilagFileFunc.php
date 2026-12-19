@@ -40,6 +40,7 @@
 //                 A temp folder that cannot be written is left as it is and gets no copy (no unlink warning).
 // 20261219 CL/MMR SST-1086 Every pool rename (Ret filnavn, the space rule, æøå ( ) ?, a name without extension) goes through bilagPoolMove(): it never replaces another entry, refuses a new base name whose .desc exists, and takes the file's own .desc along.
 //                 A .desc that another file shares stays; a .desc that cannot be moved moves the file back, and a file that cannot be moved back is reported (bilagPoolMoveErrors()), nothing is deleted.
+//                 The own .desc is not moved to a base name another file has (bilagPoolBaseTaken()); Ret filnavn says whether a name was taken or the move failed.
 //                 bilagPoolMoveEntry() answers only a taken name or missing hard-link support silently; any other warning of link() is shown, and rename() is the fallback only without hard links.
 
 /**
@@ -212,7 +213,8 @@ function bilagPermissionKey(array $get, array $post) {
 /**
  * Ret filnavn: renames a pool file to the typed name. The new name keeps a-z, 0-9, _, - and . (æ/ø/å are spelled
  * ae/oe/aa, anything else becomes _) and the file's own extension. The rename goes through bilagPoolMove(); a name
- * that is taken leaves the file as it is and adds a message to bilagPoolMoveErrors() (SST-1086).
+ * that is taken, or a move that fails, leaves the file as it is and adds a message saying which to bilagPoolMoveErrors()
+ * (SST-1086).
  *
  * @param string $poolDir The pool folder, e.g. "../documents/<db>/pulje".
  * @param mixed $name The pool file's name.
@@ -241,9 +243,11 @@ function bilagPoolRename($poolDir, $name, $newFileName) {
 	$newName = trim($newName, ' ._');
 	if (bilagFileName($newName) === '' || $newName === $name) return $name;
 	$reported = count(bilagPoolMoveErrors());
-	if (bilagPoolMove($poolDir, $name, $newName)) return $newName;
+	$taken = false;
+	if (bilagPoolMove($poolDir, $name, $newName, $taken)) return $newName;
 	if (count(bilagPoolMoveErrors()) === $reported) {
-		bilagPoolMoveErrors("$name er ikke omdøbt til $newName: navnet eller dets .desc findes allerede i puljen.");
+		if ($taken) bilagPoolMoveErrors("$name er ikke omdøbt til $newName: navnet, dets .desc eller en anden fil med samme navn findes allerede i puljen.");
+		else bilagPoolMoveErrors("$name er ikke omdøbt til $newName: filen kunne ikke flyttes.");
 	}
 	return $name;
 }
@@ -252,7 +256,9 @@ function bilagPoolRename($poolDir, $name, $newFileName) {
  * Renames a pool file without ever replacing another entry, and takes the file's own .desc along (SST-1086).
  *
  * Nothing moves when the new name is taken (file, folder or link, dangling too), or when the base name changes and a
- * .desc with the new base name exists, also when the file has no .desc of its own. The .desc moves only when it is the
+ * .desc with the new base name exists, also when the file has no .desc of its own, or when the file's own .desc would
+ * go to a base name another entry already has (b.jpg for b.pdf): there it would be shared, and Indsæt would leave it
+ * behind (bilagPoolBaseTaken()). The .desc moves only when it is the
  * file's alone (bilagPoolOwnDesc()); a .desc that another file with the same base name shares stays where it is. When the
  * .desc cannot be moved the file is moved back; when that fails as well, the state is reported through
  * bilagPoolMoveErrors() and nothing is deleted.
@@ -260,22 +266,47 @@ function bilagPoolRename($poolDir, $name, $newFileName) {
  * @param string $poolDir The pool folder, e.g. "../documents/<db>/pulje".
  * @param string $name The file's present name.
  * @param string $newName The name it gets.
+ * @param bool|null $taken Set to true when nothing moved because a name was taken, false otherwise.
  * @return bool True when the file (and its own .desc) now has the new name.
  */
-function bilagPoolMove($poolDir, $name, $newName) {
+function bilagPoolMove($poolDir, $name, $newName, &$taken = null) {
+	$taken = false;
 	if (bilagFileInFolder($poolDir, $name) === '' || bilagFileName($newName) === '' || $newName === $name) return false;
-	if (substr($newName, -5) === '.desc' || bilagPoolEntryExists("$poolDir/$newName")) return false;
+	if (substr($newName, -5) === '.desc' || bilagPoolEntryExists("$poolDir/$newName")) {
+		$taken = true;
+		return false;
+	}
 	$base = pathinfo($name, PATHINFO_FILENAME);
 	$newBase = pathinfo($newName, PATHINFO_FILENAME);
 	$desc = '';
 	if ($base !== $newBase) {
-		if (bilagPoolEntryExists("$poolDir/$newBase.desc")) return false;
 		$desc = bilagPoolOwnDesc($poolDir, $name);
+		if (bilagPoolEntryExists("$poolDir/$newBase.desc") || ($desc !== '' && bilagPoolBaseTaken($poolDir, $newBase, $name))) {
+			$taken = true;
+			return false;
+		}
 	}
 	if (!bilagPoolMoveEntry("$poolDir/$name", "$poolDir/$newName")) return false;
 	if ($desc === '' || bilagPoolMoveEntry($desc, "$poolDir/$newBase.desc")) return true;
 	if (!bilagPoolMoveEntry("$poolDir/$newName", "$poolDir/$name")) {
 		bilagPoolMoveErrors("$name er omdøbt til $newName, men $base.desc kunne ikke flyttes med, og filen kunne ikke få sit gamle navn igen. Intet er slettet.");
+	}
+	return false;
+}
+
+/**
+ * Whether another pool entry than $except has the base name $base (the name before the extension; a name without an
+ * extension is its own base), .desc files left out (SST-1086).
+ *
+ * @param string $poolDir The pool folder.
+ * @param string $base The base name.
+ * @param string $except The entry that does not count (the file being renamed).
+ * @return bool True when such an entry exists.
+ */
+function bilagPoolBaseTaken($poolDir, $base, $except) {
+	foreach (scandir($poolDir) ?: array() as $entry) {
+		if ($entry === '.' || $entry === '..' || $entry === $except || substr($entry, -5) === '.desc') continue;
+		if (pathinfo($entry, PATHINFO_FILENAME) === $base) return true;
 	}
 	return false;
 }
