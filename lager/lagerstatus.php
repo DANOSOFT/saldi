@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// -----------------lager/lagerstatus.php--- ver 5.1.1 --- 2026-11-13 ----
+// -----------------lager/lagerstatus.php--- ver 5.1.1 --- 2026-12-18 ----
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -79,6 +79,14 @@
 // MB-31 - one <input> per grid search column (see $lsSFields further down); every such box uses this
 // same markup.
 // 20261113 CDX/NTR Align the file header with the release version and history conventions.
+// 20261218 CL/MMR SST-923 The CSV link gets the CSV itself as a download (UTF-8 with BOM, so Excel shows æøå).
+//                 It used to be written to temp and opened with window.open() on load, which pop-up blockers stop.
+
+/**
+ * Injected by ../includes/connect.php, included below:
+ * @var string $db_encode
+ */
+
 function lsSearchInput($name, $value) {
 	return "<input class='inputbox' type='text' name='lss_$name' value='" . htmlspecialchars((string)$value, ENT_QUOTES) . "' style='width:95%;box-sizing:border-box;'>";
 }
@@ -113,6 +121,8 @@ $title="Lagerstatus";
 $linjebg=NULL;
 $kostvalue=0;$lagervalue=0;$salgsvalue=0;
 $dateType = 'levdate';
+// SST-923 The CSV link's response is the CSV itself (send_csv_download() below), so hold back what the page prints.
+if (!empty($_GET['csv'])) ob_start();
 
 include(__DIR__ . '/../includes/connect.php');
 // Opened from Varerapport (lager/rapport.php, right 15): reading needs the report key.
@@ -138,6 +148,7 @@ include(__DIR__ . '/../includes/online.php');
 include(__DIR__ . '/../includes/std_func.php');
 include(__DIR__ . '/../includes/topline_settings.php');
 include_once(__DIR__ . "/lagerstatusValue.php");
+include_once(__DIR__ . '/../includes/stdFunc/csvDownload.php');
 
 db_modify("update varer set lukket = '0' where lukket is NULL or lukket = ''",__FILE__ . " linje " . __LINE__);
 
@@ -582,10 +593,10 @@ if ($lsGridMode) {
 }
 
 if ($csv) {
-	$fp=fopen("../temp/$db/lagerstatus.csv","w");
+	$fp=fopen('php://temp', 'w+');
 	$linje="Varenr".";"."Enhed".";"."Beskrivelse".";"."Købt".";"."Solgt".";"."Antal".";"."Købspris".";"."Kostpris".";"."Salgspris";
-#	$linje=mb_convert_encoding($linje, 'ISO-8859-1', 'UTF-8');
-	fwrite($fp,"$linje\n");
+	// UTF-8 with a byte order mark, so Excel opens the file with æøå
+	fwrite($fp,"\xEF\xBB\xBF$linje\n");
 }
  
 if ($lsGridMode || $autoprint) {
@@ -736,7 +747,7 @@ for($x=1; $x<=$vareantal; $x++) {
 		<td align=right>".dkdecimal($salgspris[$x]*$batch_t_antal[$x])."<br></td></tr>";
 		if ($csv) {
 			$linje="$varenr[$x]".";"."$enhed[$x]".";"."$beskrivelse[$x]".";"."$batch_k_antal[$x]".";"."$batch_s_antal[$x]".";".$batch_t_antal[$x].";".dkdecimal($batch_pris[$x]).";".dkdecimal($kostpris[$x]*$batch_t_antal[$x]).";".dkdecimal($salgspris[$x]*$batch_t_antal[$x]);
-#			$linje=mb_convert_encoding($linje, 'ISO-8859-1', 'UTF-8');
+			if ($db_encode != 'UTF8') $linje=mb_convert_encoding($linje, 'UTF-8', 'ISO-8859-15');
 			if ($lsGridMode || $autoprint) {
 				// MB-31/CodeRabbit - deferred so a search actually filters what lands in the CSV too: written
 				// to the file only for matching rows, in the unified filter step below (same $lsMatchIndices
@@ -806,8 +817,7 @@ if ($lsGridMode || $autoprint) {
 	}
 }
 if ($csv){
-	fclose($fp);
-	print "<BODY onLoad=\"JavaScript:window.open('../temp/$db/lagerstatus.csv' ,'' ,'$jsvars');\">\n";
+	send_csv_download($fp, 'lagerstatus_' . date('Y-m-d') . '.csv', 'UTF-8');
 }
 print "<tr><td colspan=9><hr></td></tr>";
 print "<tr><td colspan=2><br></td><td>".findtekst('2235|Samlet lagerværdi pr.', $sprog_id)." $dato<br></td><td align=right><br></td><td align=right><br></td>
