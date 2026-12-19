@@ -311,6 +311,9 @@
 //                 The DFM credentials are no longer logged to a fixed debug file outside the regnskab.
 //                 The block reads the posted pickup group as an integer and its optional fields with ifset(), and includes dfm_consignment.php from __DIR__.
 // 20261218 CL/MMR Merged master into MB-178.
+// 20261219 CL/MMR SST-1176 A variant picked in the item lookup (?vare_id=..&vsc=<variant barcode>) prefills the new line from the picked item, the variant's text and its own price,
+//                 as opret_ordrelinje() saves it on Gem; no reads from an empty lookup and no item group query with an empty kodenr (SQL error on prices incl. VAT).
+//                 The VAT-free check reads box7 from its own result ($r, was the unset $r2).
 
 /**
  * Injected by ../includes/online.php, included below:
@@ -6868,20 +6871,53 @@ function ordreside($id, $regnskab)
 
 					#print "<input type=\"hidden\" name=\"indsat\" value=\"".$_GET['vare_id']."\">"; //For external file, this would be from?
 				} else {
-					$qVarenr = db_escape_string($varenr[0]); // SST-1063 the picked item's number is raw
-					$r = db_fetch_array(db_select("select * from varer where varenr='$qVarenr' or varenr_alias='$qVarenr' or stregkode='$qVarenr'", __FILE__ . " linje " . __LINE__));
-					$beskrivelse[0] = $r['beskrivelse'];
-					$gruppe = $r['gruppe'];
-					$pris[0] = $r['salgspris'];
+					// SST-1176 a variant picked in the lookup (vsc) has its barcode in variant_varer only, not in varer:
+					// the line is prefilled from the picked item, the variant's text and price, as opret_ordrelinje() saves it on Gem
+					$pickedId = (int)ifset($_GET, 'vare_id', 0);
+					$vsc = (string)ifset($_GET, 'vsc', '');
+					$variant = NULL;
+					if ($pickedId && $vsc !== '') {
+						$qVsc = db_escape_string(strtoupper($vsc));
+						$qtxt = "select variant_type, variant_salgspris from variant_varer where vare_id = '$pickedId' and upper(variant_stregkode) = '$qVsc'";
+						$variant = db_fetch_array(db_select($qtxt, __FILE__ . " linje " . __LINE__));
+					}
+					if ($variant) {
+						$r = db_fetch_array(db_select("select * from varer where id = '$pickedId'", __FILE__ . " linje " . __LINE__));
+					} else {
+						$qVarenr = db_escape_string($varenr[0]); // SST-1063 the picked item's number is raw
+						$r = db_fetch_array(db_select("select * from varer where varenr='$qVarenr' or varenr_alias='$qVarenr' or stregkode='$qVarenr'", __FILE__ . " linje " . __LINE__));
+					}
+					$beskrivelse[0] = ifset($r, 'beskrivelse', '');
+					$gruppe = (int)ifset($r, 'gruppe', 0);
+					$pris[0] = ifset($r, 'salgspris', '');
+					if ($variant && $r) {
+						$variantText = array();
+						foreach (explode(chr(9), (string)$variant['variant_type']) as $typeId) {
+							$qtxt = "select beskrivelse from variant_typer where id = '" . (int)$typeId . "'";
+							if ((int)$typeId && $rt = db_fetch_array(db_select($qtxt, __FILE__ . " linje " . __LINE__))) {
+								$variantText[] = $rt['beskrivelse'];
+							}
+						}
+						if ($art != 'DK' && $variantText) {
+							$beskrivelse[0] .= ' ' . implode(' ', $variantText);
+						}
+						$mAntal = trim(explode(';', (string)$r['m_antal'])[0]);
+						if (!is_numeric($mAntal)) {
+							$mAntal = 0;
+						}
+						if ((float)$variant['variant_salgspris'] > 0 && !$mAntal) {
+							$pris[0] = (float)$variant['variant_salgspris']; // not on an item with a quantity discount, as opret_ordrelinje()
+						}
+					}
 					print "<input type=\"hidden\" name=\"indsat\" value=\"" . $_GET['vare_id'] . "\">";
 				}
 				if ($incl_moms || isset($_GET['moms'])) {
 					if (isset($_GET['varenr']) || isset($_GET['moms'])) {
 						//from external source
-					} else {
+					} elseif ($gruppe) { // SST-1176 no item found: no item group to look up and no price to add VAT to
 						$qtxt = "select box7 from grupper where art='VG' and kodenr='$gruppe' and box7='on' and fiscal_year = '$regnaar'";
 						if ($r = db_fetch_array(db_select($qtxt, __FILE__ . " linje " . __LINE__))) {
-							$momsfri[0] = $r2['box7'];
+							$momsfri[0] = $r['box7'];
 						} else {
 							$pris[0] += $pris[0] * $momssats / 100;
 						}
