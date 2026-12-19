@@ -80,6 +80,10 @@
 // 20261124 CL/ASR The activity log rows that keep their id go back first; a row whose id the backup has gets a new id after them.
 //                 Drawn first, a new id could be one a row still to come had, and its insert stopped the page before the restore was done.
 // 20261125 CL/ASR The activity log's id sequence is set on every $db_type but mysql/mysqli: includes/online.php sets 'postgres' where connect.php names none, and the rows that get a new id collided there.
+// 20261218 CL/MMR SST-1113 The rows kept in temp/<db>/audit_log_kept_*.json, when the restored ledger has no audit_log, are imported at the next login (includes/restoreLogKept.php, index/login.php).
+//                 Putting the rows back moved to restore_log_insert_rows() there: a row counts as there only with the same content, the id included, and a row put back with a new id before is not put in twice.
+//                 The file name has a random part, and a file that cannot be written is logged as such.
+//                 The audit_log columns are read through an alias (restore_log_columns()), also in restore_audit_done(): MySQL 8 names the column COLUMN_NAME, so no column was found there.
 // 20261218 CL/MMR ?db[]= (a db value that is not a string) is refused with 403 before it is used, without the PHP warning "Array to string conversion" (SST-1061).
 @session_start();
 $s_id=session_id();
@@ -101,6 +105,7 @@ $tmpDb = NULL;
 $adminRegnskabId = 0;
 $restoreAdmin = NULL;
 $restoreKeepDirs = array(); // pending work folders that stay after the request (restore_remove_dir_unless_kept())
+include_once(__DIR__ . "/../includes/restoreLogKept.php"); // restore_log_insert_rows(), shared with index/login.php's import of the kept rows
 include_once("../includes/restorePending.php"); // RESTORE_PENDING_TTL (30 minutes) and the clean-up of the work folders, shared with backup.php and logud.php
 
 include("../includes/online.php");
@@ -404,9 +409,9 @@ function restore_log_snapshot() {
 
 /**
  * After a restore: the activity log rows of the replaced database that the backup does not have (written after the backup
- * was taken, or another ledger's history) go back into the restored ledger, with their own time. A row with the same id,
- * time and action is already there. A row whose id another row has gets a new one, after the rows that keep theirs. A
- * backup older than the table: the rows are kept in a file in temp/<db>.
+ * was taken, or another ledger's history) go back into the restored ledger, with their own time
+ * (restore_log_insert_rows(), includes/restoreLogKept.php). A backup older than the table: the rows are kept in a file in
+ * temp/<db>, and the next login puts them in once includes/betweenUpdates.php has made the table (restore_log_import_kept()).
  *
  * @return int the rows put back
  */
@@ -416,57 +421,16 @@ function restore_log_putback(array $rows) {
 	$exists = db_fetch_array(db_select("select 1 as found from information_schema.tables where table_name = 'audit_log' " . saldi_schema_filter(), __FILE__ . " linje " . __LINE__));
 	if (!$exists) {
 		// a backup from before the table: the rows are kept in a file next to the ledger's other files (the table itself comes with the next login's update)
-		$file = "../temp/$db/audit_log_kept_" . date('Ymd_His') . ".json";
-		@file_put_contents($file, json_encode($rows, JSON_PARTIAL_OUTPUT_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE));
-		error_log("restore.php: the restored $db has no audit_log; " . count($rows) . " rows kept in $file");
+		$dir = "../temp/$db";
+		$file = "$dir/audit_log_kept_" . date('Ymd_His') . "_" . bin2hex(random_bytes(4)) . ".json";   // two restores in the same second keep a file each
+		if ((!is_dir($dir) && !mkdir($dir, 0770, true)) || file_put_contents($file, json_encode($rows, JSON_PARTIAL_OUTPUT_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE)) === false) {
+			error_log("restore.php: the restored $db has no audit_log, and the " . count($rows) . " rows could not be written to $file");
+		} else {
+			error_log("restore.php: the restored $db has no audit_log; " . count($rows) . " rows kept in $file until the next login");
+		}
 		return 0;
 	}
-	$cols = array();
-	$q = db_select("select column_name from information_schema.columns where table_name = 'audit_log' " . saldi_schema_filter(), __FILE__ . " linje " . __LINE__);
-	while ($r = db_fetch_array($q)) $cols[(string) $r['column_name']] = true;
-	$have = array();
-	$q = db_select("select id, tidspunkt, handling from audit_log", __FILE__ . " linje " . __LINE__);
-	while ($r = db_fetch_array($q)) $have[(int) $r['id']] = substr((string) $r['tidspunkt'], 0, 19) . '|' . (string) $r['handling'];
-	global $db_type;
-	$insert = function (array $row, bool $withId) use ($cols) {
-		$names = array(); $values = array();
-		foreach ($row as $col => $value) {
-			if (!isset($cols[$col]) || ($col === 'id' && !$withId)) continue;
-			$names[] = $col;
-			$values[] = ($value === null) ? 'NULL' : "'" . db_escape_string((string) $value) . "'";
-		}
-		if (!$names) return 0;
-		db_modify("insert into audit_log (" . implode(', ', $names) . ") values (" . implode(', ', $values) . ")", __FILE__ . " linje " . __LINE__);
-		return 1;
-	};
-	$sequencePastMax = function () use ($db_type) {
-		// MySQL/MariaDB's AUTO_INCREMENT moves past the rows put back by itself. PostgreSQL is every other $db_type:
-		// includes/online.php sets 'postgres' where connect.php names none.
-		if (!in_array($db_type, array('mysql', 'mysqli'), true)) {
-			db_modify("select setval(pg_get_serial_sequence('audit_log', 'id'), greatest((select max(id) from audit_log), 1))", __FILE__ . " linje " . __LINE__);
-		}
-	};
-	// The rows whose id is free go back with it first. A row whose id another row has gets a new one after that, once the
-	// sequence is past them all: drawn before, it could take the id of a row still to come.
-	$n = 0;
-	$newId = array();
-	foreach ($rows as $row) {
-		$id = (int) ifset($row, 'id', 0);
-		$sig = substr((string) ifset($row, 'tidspunkt', ''), 0, 19) . '|' . (string) ifset($row, 'handling', '');
-		if ($id > 0 && isset($have[$id]) && $have[$id] === $sig) continue;   // the backup has it
-		if ($id <= 0 || isset($have[$id])) {
-			$newId[] = $row;
-			continue;
-		}
-		$n += $insert($row, true);
-		$have[$id] = $sig;
-	}
-	if ($newId) {
-		$sequencePastMax();
-		foreach ($newId as $row) $n += $insert($row, false);
-	}
-	$sequencePastMax();
-	return $n;
+	return restore_log_insert_rows($rows);
 }
 
 function restore_ledger_empty() {
@@ -886,9 +850,7 @@ function restore_audit_done(array $p, array $keptLog = array()) {
 	$detail = restore_audit_detail('restore_done', $p);
 	error_log("restore.php import_export.backup.restore setting.action $db $detail");
 	if (!$connection) return;
-	$cols = array();
-	$q = db_select("select column_name from information_schema.columns where table_name = 'audit_log' " . saldi_schema_filter(), __FILE__ . " linje " . __LINE__);
-	while ($r = db_fetch_array($q)) $cols[(string) $r['column_name']] = true;
+	$cols = restore_log_columns();   // also on MySQL 8, which names the column COLUMN_NAME
 	if (!empty($cols['handling']) && !empty($cols['detaljer']) && !empty($cols['bruger_id']) && !empty($cols['brugernavn'])) {
 		$name = function_exists('audit_user_name') ? audit_user_name() : '';
 		$uid = 0;
