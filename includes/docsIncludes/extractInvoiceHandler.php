@@ -45,6 +45,7 @@
 // 20261124 CL/LH A refused save answers with the field it was refused for (poolMetadataErrorText()), not the general text.
 // 20261130 CL/MMR SST-930 (CodeRabbit) With activeOnly=1, 'extract' answers archived: true for an archived document before it starts.
 // 20261208 CL/MMR SST-930 (Codex) action, poolFile and activeOnly are read with ifset().
+// 20261217 CL/SS SST-854 A save from a scan (vendorScan=1) tells poolMetadataSave() so, which keeps a subject that is the user's own file name.
 //
 // Set JSON response header FIRST
 header('Content-Type: application/json');
@@ -351,7 +352,7 @@ if ($action === 'save') {
 			}
 		}
 
-		$result = poolMetadataSave($poolFile, $input, $manual, $version, $regnaar);
+		$result = poolMetadataSave($poolFile, $input, $manual, $version, $regnaar, ($_POST['vendorScan'] ?? '') === '1');
 
 		// Vendor identity is only (re)matched when the caller is one of the scanning paths
 		// (vendorScan=1); a plain metadata save/correction leaves the vendor_* columns
