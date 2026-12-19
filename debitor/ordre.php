@@ -253,6 +253,8 @@
 //                 An item picked in the lookup (?vare_id=) is escaped in the query that reads it and HTML-escaped in the Varenr field, so a quote no longer breaks either.
 //                 The alert for a line that could not be added is a JavaScript string (jsString()), so an apostrophe in its text no longer breaks it.
 //                 The item number, ialt, the picked item's lager and fast_db are read with ifset() instead of if_isset(), so a missing vare0 no longer warns.
+// 20261217 CL/MMR SST-1159 Opening an order without a delivery address no longer stops with «column "shop_id" does not exist» on a database whose ordrer table has no shop_id column.
+//                 There no order counts as a webshop order, so the delivery fields are filled as on any other order.
 
 /**
  * Injected by ../includes/online.php, included below:
@@ -7340,13 +7342,20 @@ function ordreside($id, $regnskab)
 /**
  * Tell whether an order came from a webshop, i.e. it has a shop order id (ordrer.shop_id set and not 0).
  * Such orders are created by insert_shop_order() in api/rest_api.php or through api/v2/ordrer.php.
+ * Some older databases have no shop_id column (includes/opdat_4.0.php never added it there); they hold no such orders.
  *
  * @param int|string|null $orderId The order id (ordrer.id).
  * @return bool True when the order has a non-zero shop_id.
  */
 function orderIsWebshopOrder($orderId) {
+	static $hasShopId = null;
 	$orderId = (int)$orderId;
 	if (!$orderId) return false;
+	if ($hasShopId === null) {
+		include_once(__DIR__ . '/../includes/database/compatibility.php');
+		$hasShopId = db_column_exists('ordrer', 'shop_id');
+	}
+	if (!$hasShopId) return false;
 	$qtxt = "select shop_id from ordrer where id = '$orderId'";
 	$r = db_fetch_array(db_select($qtxt, __FILE__ . " linje " . __LINE__));
 	return $r && (int)$r['shop_id'] !== 0;
