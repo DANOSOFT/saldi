@@ -12,6 +12,7 @@
 // 20261125 CDX/NTR Escape text and dropdown cells with the shared grid text helper before rendering.
 // 20261126 CDX/NTR Pass LATIN9 text through the shared encoding-aware grid text preparation.
 // 20261218 CL/MJ SST-1166 The print rules come from grid/printStyle.php, so a printed list has all the rows of the page shown.
+// 20261218 CL/MMR SST-1190 A column with searchZero (Kontonr) is also searched for «0» in the row and count queries; other columns are unchanged.
 
 include_once(__DIR__ . '/../grid/text.php');
 include_once(__DIR__ . '/../grid/printStyle.php');
@@ -353,6 +354,14 @@ $defaultValues = [
      * @var int
      */
     'decimalPrecision' => 2,
+
+    /**
+     * Whether a search for «0» filters this column. Off by default, so «0» in the other search fields
+     * keeps leaving them unfiltered as before; Kontonr turns it on, as 0 is an account number there.
+     *
+     * @var bool
+     */
+    'searchZero' => false,
 ];
 
 /**
@@ -1074,7 +1083,7 @@ function build_query($id, $grid_data, $columns, $filters, $searchTerms = [], $so
             if (!empty($searchTerms[$column['field']]) || $searchTerms[$column['field']] == 0) {
                 $term = addslashes($searchTerms[$column['field']]);
                 // Convert both the column value and the search term to lowercase
-                if ($term) {
+                if ($term || ($term === '0' && $column['searchZero'])) {
                     $searchConditions[] = $column['generateSearch']($column, $term);
                 }
             }
@@ -1150,7 +1159,7 @@ function build_count_query($grid_data, $columns, $filters, $searchTerms = [], $s
         foreach ($searchableColumns as $column) {
             if (!empty($searchTerms[$column['field']]) || $searchTerms[$column['field']] == 0) {
                 $term = addslashes($searchTerms[$column['field']]);
-                if ($term) {
+                if ($term || ($term === '0' && $column['searchZero'])) {
                     $searchConditions[] = $column['generateSearch']($column, $term);
                 }
             }
