@@ -108,52 +108,7 @@
 				document.body.innerHTML = originalContents;
 				return false;
 			}
-			/*
-			function printDiv(divName) { // Google cloud print test
-				//document.styleSheets[0];
-				var printContents = document.getElementById(divName).innerHTML;
-			*/
-			/*
-				// Forsøg med at få css på innerHTML
-				var headHTML = document.getElementsByTagName('head')[0].innerHTML;
-				headHTML    += '<link type="text/css" rel="stylesheet" href="../css/main_tilbud.css">';
-				document.getElementsByTagName('head')[0].innerHTML = headHTML;
-			*/
-				//var originalContents = document.body.innerHTML;
-			/*
-				//document.body.innerHTML = printContents;
-				var gadget = new cloudprint.Gadget();
-				gadget.setPrintDocument("text/html", "kontrolskema", printContents);
-				gadget.openPrintDialog();
-				//gadget.setPrintDocument("url", "Test Page", "http://www.google.com/landing/cloudprint/testpage.pdf");
-				//window.print();
-			*/
-			/*
-			var config1 = new cloudprint.Configuration().setShowPrintLocally(true); 
-			var gadget1 = new cloudprint.Gadget(config1); 
-			gadget1.setPrintButton( cloudprint.Gadget.createDefaultPrintButton("cloudprint_gadget_document")); 
-			gadget1.setPrintDocument( "text/html", "Gadget test", new XMLSerializer().serializeToString(document)); 
-			gadget1.setPrintTags(['foo', 'bar', 'hello', 'world']); 
-			
-			var config2 = new cloudprint.Configuration(). setMode(cloudprint.Configuration.Mode.PRINT_FILE); 
-			var gadget2 = new cloudprint.Gadget(config2); 
-			gadget2.setPrintButton(cloudprint.Gadget.createDefaultPrintButton("cloudprint_gadget_file")); 
-			gadget2.setPrintTags(['foo', 'bar', 'hello', 'world']);
-			
-			}*/
 		</script>
-		
-		<script type="text/javascript">/*
-			$(document).ready(function() { // Test med jquery.printElement.js
-				$("#simplePrint").click(function(){
-					$('#printableArea').printElement({ 
-						printMode: 'popup', 
-						overrideElementCSS: ['http://ssl3.saldi.dk/stillads/css/main_tilbud.css',
-							{ href:'http://ssl3.saldi.dk/stillads/css/print.css',media:'print'}]
-					});
-				});
-			});*/
-    </script>
     
     <script type="text/javascript">
 

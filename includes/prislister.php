@@ -188,32 +188,6 @@ if ($fp) {
 	#if ($prisgruppe[$x]=='0004') echo "A7 rabat $rabat[$x]<br>";
 			#$kostpris[$x]=$salgspris[$x]-($salgspris[$x]*$rabat[$x]/100);
 			$kostpris[$x]=$felt[5];
-
-# CA kan ikke lige gennemskue nedenstående 20151210 - udkommenteret
-#			if ($varenr[0]) {
-#				$x=udvaelg($x,$varenr[0],$varenr[$x]); #|| $ean[0] || $prisgruppe[0] || $beskrivelse[0] || $enhed[0] || $salgspris[0] || $kostpris[0]) {	
-#			}
-#			if ($prisgruppe[0]) {
-#				$x=udvaelg($x,$prisgruppe[0],$prisgruppe[$x]); #|| $ean[0] || $prisgruppe[0] || $beskrivelse[0] || $enhed[0] || $salgspris[0] || $kostpris[0]) {
-#			}
-#			if ($ean[0]) {
-#				$x=udvaelg($x,$ean[0],$ean[$x]); #|| $ean[0] || $prisgruppe[0] || $beskrivelse[0] || $enhed[0] || $salgspris[0] || $kostpris[0]) {
-#			}
-#			if ($beskrivelse[0]) {
-#				$x=udvaelg($x,$beskrivelse[0],$beskrivelse[$x]); #|| $ean[0] || $prisgruppe[0] || $beskrivelse[0] || $enhed[0] || $salgspris[0] || $kostpris[0]) {
-#			}
-#			if ($enhed[0]) {
-#				$x=udvaelg($x,$enhed[0],$enhed[$x]); #|| $ean[0] || $prisgruppe[0] || $beskrivelse[0] || $enhed[0] || $salgspris[0] || $kostpris[0]) {
-#			}
-#			if ($salgspris[0]) {
-#				$a=usdecimal($salgspris[0]);
-#				$x=udvaelg($x,$a,$salgspris[$x]); #|| $ean[0] || $prisgruppe[0] || $beskrivelse[0] || $enhed[0] || $salgspris[0] || $kostpris[0]) {
-#			}
-#			if ($kostpris[0]) {
-#				$x=udvaelg($x,$kostpris[0],$kostpris[$x]); #|| $ean[0] || $prisgruppe[0] || $beskrivelse[0] || $enhed[0] || $salgspris[0] || $kostpris[0]) {
-#			}
-#			if ($x>$slut) break 1;
-# CA kan ikke lige gennemskue ovenstående 20151210 - udkommenteret
 		} # Bør give fejl, når der ikke er nogen prislister, der passer (håndteres)
 	}
 }

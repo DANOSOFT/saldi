@@ -107,6 +107,7 @@ between sections of code.
 | New blank separators may contain indentation; no incidental whitespace-only rewrites, trailing whitespace after content, or file mode changes | guardrails `whitespace` | [feedback_whitespace_and_indentation](../../doc/ai/feedback_whitespace_and_indentation.md) |
 | Role editor follows the user's chosen blues from the selected settings navigation and role row: accent blue column heading, the same pale blue module headings, uniform content including group actions/help; no zebra or selected-cell fill | review; navigation selection/accent tokens and one group-owned content background | `css/usersRoles.css` |
 | Keep simple function calls on one line; when a call needs wrapping, put every argument on its own line | review | |
+| Put each PHP statement on its own line. A chained assignment such as `$a = $b = array();` is one statement. | guardrails `php-statements` | [convention_curly_braces](../../doc/ai/convention_curly_braces.md) |
 | The PR description says what changed and how it was verified | guardrails `pr-body` | [feedback_pre_pr_test_report](../../doc/ai/feedback_pre_pr_test_report.md) |
 | A PR that changes what users see (styles, scripts, markup, texts, PHP that writes markup) has a screen recording of it working in its description, or the line `Ingen UI-ændring: <why>` | guardrails `pr-recording` | |
 | Header-history continuations start a new sentence and align with the description after the date/tag | guardrails `file-history` | [convention_file_history](../../doc/ai/convention_file_history.md) |
