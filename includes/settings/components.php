@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// ---- includes/settings/components.php --- ver 5.1.1 --- 2026.11.30 ---
+// ---- includes/settings/components.php --- ver 5.1.1 --- 2026.12.19 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -57,6 +57,8 @@
 // 20261119 CL/ASR st_posted_to_raw() has the rule 'hent_first' (validate): Omgående bogføring of sales or purchase orders is not switched on while invoices of that kind wait at status 3 for Hent ordrer (orders_waiting_for_hent()), and the error, a text key, says to fetch them into a cash journal first. The rule is st_hent_first_error(): when the other setting is on, invoices of the other kind keep it off too, as the cash journal has no Hent for any kind once both are on, and the error names the kind that waits; settings_section_save() asks it again under the row lock.
 // 20261120 CL/ASR Comment of st_hent_first_error(): the cash journal keeps Hent for an invoice left waiting after both settings are on (owner, 20 Nov 2026), so the rule no longer gives that as its reason.
 // 20261130 CL/MMR SST-1052 New checks 'no_control_chars' and 'ftp_folder' (st_refuses_control_chars()): a field whose submitted text has a line break or other control character (folders also ";") is refused (text 5211), also at the start or end.
+// 20261219 CL/MMR SST-1173 An account field refuses a heading (H) or sum account (Z) with its own message (st_account_error(), text settings.account.not_posting_account): nothing can be posted on them, e.g. a till's difference account.
+//                 The kontotype is compared as stored (D or S exactly, as the report Regnskab reads it), so a lower-case d or s is refused too (Codex r1).
 include_once(__DIR__ . '/SettingsService.php');
 include_once(__DIR__ . '/../stdFunc/ordersWaitingForHent.php');
 // The matrix check and the discount transfer run on a POST before any virtual value is read, so load them up front.
@@ -198,14 +200,41 @@ function st_creditor_by_kontonr(string $kontonr): ?array
 	return $r ? array('id' => (string) $r['id'], 'name' => (string) $r['firmanavn']) : null;
 }
 
-function st_account_name(string $kontonr): ?string
+/**
+ * The account in the active year's chart.
+ *
+ * @return array{name: string, kontotype: string}|null null when the number is not an account in the chart
+ */
+function st_account(string $kontonr): ?array
 {
 	global $regnaar;
 	if (!preg_match('/^[0-9]+$/', $kontonr)) {
 		return null;
 	}
-	$r = db_fetch_array(db_select("select beskrivelse from kontoplan where regnskabsaar = '" . (int) $regnaar . "' and kontonr = '" . db_escape_string($kontonr) . "'", __FILE__ . " linje " . __LINE__));
-	return $r ? (string) $r['beskrivelse'] : null;
+	$r = db_fetch_array(db_select("select beskrivelse, kontotype from kontoplan where regnskabsaar = '" . (int) $regnaar . "' and kontonr = '" . db_escape_string($kontonr) . "'", __FILE__ . " linje " . __LINE__));
+	return $r ? array('name' => (string) $r['beskrivelse'], 'kontotype' => trim((string) $r['kontotype'])) : null;
+}
+
+function st_account_name(string $kontonr): ?string
+{
+	$account = st_account($kontonr);
+	return $account ? $account['name'] : null;
+}
+
+/**
+ * Why an account field cannot take this account: 5734 when it is not in the chart, a text key when it is a heading (H)
+ * or a sum account (Z), which nothing can be posted on (SST-1173); null for an operating (D) or balance (S) account.
+ * The type must be D or S exactly, as finans/regnskab.php reads it: a lower-case d or s is refused too.
+ *
+ * @return int|string|null
+ */
+function st_account_error(string $kontonr)
+{
+	$account = st_account($kontonr);
+	if ($account === null) {
+		return 5734;
+	}
+	return in_array($account['kontotype'], array('D', 'S'), true) ? null : 'settings.account.not_posting_account';
 }
 
 // ---------------------------------------------------------------- stored string <-> form value
@@ -426,8 +455,8 @@ function st_posted_to_raw(array $def, string $value, array $posted): array
 			}
 			break;
 		case 'account':
-			if ($value !== '' && st_account_name($value) === null) {
-				$error = 5734;
+			if ($value !== '') {
+				$error = st_account_error($value); // SST-1173 not a heading or a sum account either
 			}
 			break;
 		case 'creditor':
