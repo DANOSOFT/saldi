@@ -1055,7 +1055,6 @@ include("docsIncludes/listDocs.php");
 include("docsIncludes/uploadDoc.php"); 
 
 // Generate the URL with the query parameters
-#$targetPage = "docsIncludes/emailDoc.php?" . $queryParameters;
 $poolParams =
 	"openPool=1"."&".
 	"kladde_id=$kladde_id"."&".
