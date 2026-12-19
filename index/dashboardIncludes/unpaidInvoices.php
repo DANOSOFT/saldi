@@ -1,5 +1,5 @@
 <?php
-// ---- index/dashboardIncludes/unpaidInvoices.php --- ver 5.1.1 --- 2026.11.13 ---
+// ---- index/dashboardIncludes/unpaidInvoices.php --- ver 5.1.1 --- 2026.12.18 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -24,6 +24,8 @@
 // 20261101 CL/ASR The list holds the oldest invoices of each due group (at most $limit per group, oldest first), so a group picked on the card shows its own invoices (prototype D); the page shows the first $limit of them unfiltered.
 // 20261103 CL/ASR QA: a foreign-currency invoice with the placeholder rate is converted posting by posting (each at its own date's rate, or its own rate when it has one) before the postings are netted, not the net at the first posting's rate.
 // 20261113 CDX/NTR Align the file header with the release version and history conventions.
+// 20261218 CL/MMR SST-1157 Items are grouped on the invoice field and, for an item without an invoice number, its own id (item_faktnr, item_id), so an invoice numbered r<n> is no longer merged with the item without an invoice number that has id <n>.
+//                 dash_unpaid_convert() finds the postings by those two columns instead of reading an r<n> key as an id.
 include_once(__DIR__ . "/../../includes/forfaldsdag.php");
 
 /**
@@ -91,14 +93,14 @@ function dash_unpaid_link(array $it): string
  * An open item with the placeholder rate in the base currency: each posting converted on its own (its own rate, else the
  * rate of its date), then netted.
  *
- * @param array<string, mixed> $r A row of dash_unpaid()'s item query (konto_id, item, valuta, transdate, net_cur).
+ * @param array<string, mixed> $r A row of dash_unpaid()'s item query (konto_id, item_faktnr, item_id, valuta, transdate, net_cur).
  */
 function dash_unpaid_convert(array $r, string $baseCurrency): float
 {
-	$item = (string) $r['item'];
-	$where = ($item !== '' && $item[0] === 'r' && ctype_digit(substr($item, 1)))
-		? "id = " . (int) substr($item, 1) . " and coalesce(faktnr, '') = ''"
-		: "faktnr = '" . db_escape_string($item) . "'";
+	$faktnr = (string) $r['item_faktnr'];   // the invoice number; '' for an item without one, which is then its own openpost id (item_id)
+	$where = $faktnr === ''
+		? "id = " . (int) $r['item_id'] . " and coalesce(faktnr, '') = ''"
+		: "faktnr = '" . db_escape_string($faktnr) . "'";
 	$q = db_select("select amount, transdate, valuta, valutakurs from openpost where konto_id = " . (int) $r['konto_id'] . " and (udlignet is null or udlignet != '1') and $where", __FILE__ . " linje " . __LINE__);
 	$net = 0.0;
 	$found = false;
@@ -130,11 +132,15 @@ function dash_unpaid(string $baseCurrency, int $limit = 8): array
 	$inBase = "case when $foreign and coalesce(o.valutakurs, 0) > 0 then o.amount * o.valutakurs / 100 else o.amount end";
 	$placeholder = "case when $foreign and coalesce(o.valutakurs, 0) in (0, 100) then 1 else 0 end";
 	$itemKey = ($db_type === 'mysql' || $db_type === 'mysqli') ? "case when coalesce(o.faktnr, '') = '' then concat('r', o.id) else o.faktnr end" : "case when coalesce(o.faktnr, '') = '' then 'r' || o.id else o.faktnr end";
-	$items = "select o.konto_id, $itemKey as item, a.kontonr, a.firmanavn, a.betalingsbet, a.betalingsdage, sum($inBase) as net, sum(o.amount) as net_cur, max($placeholder) as placeholder, "
+	// Grouped on the invoice field and, for an item without an invoice number, its own id: the text key alone ('r' || id) is
+	// also a valid invoice number (SST-1157).
+	$itemFaktnr = "coalesce(o.faktnr, '')";
+	$itemId = "case when coalesce(o.faktnr, '') = '' then o.id else 0 end";
+	$items = "select o.konto_id, $itemKey as item, $itemFaktnr as item_faktnr, $itemId as item_id, a.kontonr, a.firmanavn, a.betalingsbet, a.betalingsdage, sum($inBase) as net, sum(o.amount) as net_cur, max($placeholder) as placeholder, "
 		. "min(o.transdate) as transdate, min(o.forfaldsdate) as forfaldsdate, max(case when o.amount > 0 then coalesce(o.refnr, 0) else 0 end) as refnr, "
 		. "max(case when o.amount > 0 then coalesce(o.kladde_id, 0) else 0 end) as kladde_id, max(case when o.amount > 0 then coalesce(o.beskrivelse, '') else '' end) as beskrivelse, max(coalesce(o.valuta, '')) as valuta "
 		. "from openpost o join adresser a on a.id = o.konto_id and a.art = 'D' where (o.udlignet is null or o.udlignet != '1') "
-		. "group by o.konto_id, $itemKey, a.kontonr, a.firmanavn, a.betalingsbet, a.betalingsdage";
+		. "group by o.konto_id, $itemKey, $itemFaktnr, $itemId, a.kontonr, a.firmanavn, a.betalingsbet, a.betalingsdage";
 	$days = ($db_type === 'mysql' || $db_type === 'mysqli') ? "datediff(curdate(), i.forfaldsdate)" : "(current_date - i.forfaldsdate)";
 	$inSql = "i.net > 0 and i.placeholder = 0 and i.forfaldsdate is not null";
 	$bucket = "case when $days <= 0 then 'ok' when $days <= 15 then 'warn' else 'late' end";
