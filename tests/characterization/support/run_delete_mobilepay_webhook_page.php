@@ -4,10 +4,9 @@
 // Child-process runner for systemdata/sys_div_func_includes/delete_mobilepay_webhook.php, the page that deletes this
 // account's MobilePay webhook at Vipps.
 //
-// Nothing leaves the machine: before the page is included, this runner defines mobilepay_webhook_call() (the page's
-// only way to reach Vipps, includes/stdFunc/mobilepayWebhookSync.php defines it only when it does not exist). The
-// double answers from a scenario file and writes every call the page makes to a log file, so the test sees which
-// DELETE the page would send without anything being sent.
+// On revisions with #1401, this runner replaces the deletion page's mobilepay_webhook_call() with a double that
+// answers from a scenario file and logs the calls the page would send to Vipps. Earlier revisions of the deletion
+// page call cURL directly and bypass this double. Block outbound HTTP or stub cURL before running against those revisions.
 //
 // argv: 1 = session id (must match the seeded online row)
 //       2 = scenario file: JSON {"POST": response, "GET": response, "DELETE": response}, each response

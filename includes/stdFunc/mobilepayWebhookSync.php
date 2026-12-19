@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- includes/stdFunc/mobilepayWebhookSync.php --- ver 5.1.1 --- 2026-12-17 ---
+// --- includes/stdFunc/mobilepayWebhookSync.php --- ver 5.1.1 --- 2026-12-18 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -42,6 +42,8 @@
 //                 Without a valid https webhook_base_url nothing is sent to Vipps.
 //                 Codex review 2: a base url with a query, fragment or credentials is not valid either.
 // 20261217 CL/MMR SST-1060 Reject embedded whitespace and control characters in webhook_base_url before contacting Vipps.
+// 20261218 CDX/NTR SST-1060 Support the installation URL in manual webhook setup and deletion while preserving legacy callback addresses.
+// 20261218 CDX/NTR SST-1060 Reject backslashes in configured webhook URLs before contacting Vipps.
 
 if (!function_exists('mobilepay_webhook_call')) {
 	/**
@@ -92,31 +94,50 @@ if (!function_exists('mobilepay_webhook_call')) {
 	}
 }
 
+if (!function_exists('mobilepay_webhook_configured_urls')) {
+	/** @return array{baseUrl: string, installationUrl: string} The account's legacy base and installation URL settings. */
+	function mobilepay_webhook_configured_urls()
+	{
+		$q = db_select("select var_name, var_value from settings where var_grp = 'mobilepay' and var_name in ('webhook_base_url', 'webhook_installation_url') order by id", __FILE__ . " linje " . __LINE__);
+		$values = array();
+		while ($row = db_fetch_array($q)) {
+			$values[$row['var_name']] ??= (string)$row['var_value'];
+		}
+		return array(
+			'baseUrl' => $values['webhook_base_url'] ?? '',
+			'installationUrl' => $values['webhook_installation_url'] ?? '',
+		);
+	}
+}
+
 if (!function_exists('mobilepay_webhook_expected_url')) {
 	/**
-	 * The callback url this installation registers for one account, built as the login reconciliation builds it
-	 * (includes/opdat_5.0.php): the configured base url, never the request's host, which follows the Host header.
+	 * Build the account's callback from its configured installation URL or legacy base URL.
 	 *
-	 * @param string $baseUrl The account's settings value mobilepay/webhook_base_url.
-	 * @param string $db      The account's database name.
-	 * @return string|null The url, or null when the base url is not a plain https url with a host (no query, fragment,
-	 *                     credentials, whitespace or control characters) or db is empty.
+	 * @param string $baseUrl         The legacy mobilepay/webhook_base_url above the /pos directory.
+	 * @param string $db              The account's database name.
+	 * @param string $installationUrl The mobilepay/webhook_installation_url, including the installation path.
+	 * @return string|null The url, or null when the selected url is not a plain https url with a host (no query, fragment,
+	 *                     credentials, backslashes, whitespace or control characters) or db is empty.
 	 */
-	function mobilepay_webhook_expected_url($baseUrl, $db)
+	function mobilepay_webhook_expected_url($baseUrl, $db, $installationUrl = '')
 	{
-		$baseUrl = trim((string)$baseUrl);
-		$parts   = $baseUrl !== '' ? parse_url($baseUrl) : false;
+		$installationUrl = trim((string)$installationUrl);
+		$legacy = $installationUrl === '';
+		$url = $legacy ? trim((string)$baseUrl) : $installationUrl;
+		$parts = $url !== '' ? parse_url($url) : false;
 		if (!is_array($parts) || empty($parts['host']) || strtolower($parts['scheme'] ?? '') !== 'https' || (string)$db === '') {
 			return null;
 		}
 		// The callback path and db are appended to the base, so a query, fragment or credentials in it would put them
 		// after a '?' or '#' and make another page on the host (e.g. other.php?db=...) look like this account's callback.
-		// parse_url() also accepts embedded spaces and control characters, which no real callback url contains.
+		// parse_url() also accepts backslashes, embedded spaces and control characters.
 		if (isset($parts['query']) || isset($parts['fragment']) || isset($parts['user']) || isset($parts['pass'])
-			|| strpbrk($baseUrl, '?#@') !== false || preg_match('/[\x00-\x20\x7F]/', $baseUrl)) {
+			|| strpbrk($url, '?#@\\') !== false || preg_match('/[\x00-\x20\x7F]/', $url)) {
 			return null;
 		}
-		return rtrim($baseUrl, '/') . '/pos/debitor/payments/mobilepay/webhook_recive.php?db=' . $db;
+		$installationPath = $legacy ? '/pos' : '';
+		return rtrim($url, '/') . $installationPath . '/debitor/payments/mobilepay/webhook_recive.php?db=' . rawurlencode((string)$db);
 	}
 }
 
@@ -165,7 +186,8 @@ if (!function_exists('mobilepay_webhook_delete_own')) {
 	 *
 	 * @param array $config Keys:
 	 *                      'apiBase'        Base url of the Vipps API, default 'https://api.vipps.no'.
-	 *                      'baseUrl'        The account's mobilepay/webhook_base_url setting.
+	 *                      'baseUrl'         The account's legacy mobilepay/webhook_base_url setting.
+	 *                      'installationUrl' The mobilepay/webhook_installation_url setting, default empty.
 	 *                      'db'             The account's database name.
 	 *                      'clientId', 'clientSecret', 'subscriptionKey', 'msn'  Credentials.
 	 *                      'systemHeaders'  Extra Vipps-System-* headers sent with every call.
@@ -181,7 +203,7 @@ if (!function_exists('mobilepay_webhook_delete_own')) {
 		$config += array('apiBase' => 'https://api.vipps.no', 'systemHeaders' => array());
 		$result = array('status' => 'not_configured', 'host' => '', 'httpCode' => 0, 'deleted' => array());
 		$db = (string)$config['db'];
-		$expectedUrl = mobilepay_webhook_expected_url($config['baseUrl'], $db);
+		$expectedUrl = mobilepay_webhook_expected_url($config['baseUrl'], $db, $config['installationUrl'] ?? '');
 		if ($expectedUrl === null) {
 			return $result;
 		}

@@ -271,6 +271,51 @@ docker compose up --build     # Rebuild after Dockerfile changes
 
 ---
 
+## Set up the MobilePay webhook
+
+Before a new account uses **Settings → Integrations → MobilePay → Connect webhook**, the installation operator sets `webhook_installation_url` in the account database (the ledger). Use the installation's public HTTPS URL, including its subdirectory if it has one. Saldi appends `/debitor/payments/mobilepay/webhook_recive.php?db=<account database>`. For an account with database name `example_1`, the URLs are:
+
+| Installation URL | Callback sent to Vipps |
+| --- | --- |
+| `https://ledger.example.com` | `https://ledger.example.com/debitor/payments/mobilepay/webhook_recive.php?db=example_1` |
+| `https://ledger.example.com/saldi` | `https://ledger.example.com/saldi/debitor/payments/mobilepay/webhook_recive.php?db=example_1` |
+| `https://ledger.example.com/pos` | `https://ledger.example.com/pos/debitor/payments/mobilepay/webhook_recive.php?db=example_1` |
+
+Existing accounts can keep their working `webhook_base_url`. When `webhook_installation_url` is empty or absent, the legacy setting still appends `/pos/debitor/payments/mobilepay/webhook_recive.php`. For example, a legacy base of `https://ledger.example.com` produces the same callback as an installation URL of `https://ledger.example.com/pos`. The 5.0-to-5.1 upgrade step uses the legacy setting. Provision `webhook_installation_url` after that upgrade, then connect from Settings.
+
+If you are moving an existing webhook to a different callback URL, record the old registration's ID and full callback URL in Vipps before changing the setting. The merchant agreement can be shared, so check that the URL, including its `db` parameter, belongs to this account.
+
+1. Connect your SQL client to the account database (the ledger), and look up its current setting.
+
+   ```sql
+   SELECT id, var_value
+   FROM settings
+   WHERE var_grp = 'mobilepay' AND var_name = 'webhook_installation_url';
+   ```
+
+2. Replace `https://ledger.example.com/saldi` below with the installation's public HTTPS URL. Leave out credentials, query parameters, fragments, and backslashes. If the lookup returned zero rows, insert the setting.
+
+   ```sql
+   INSERT INTO settings (var_grp, var_name, var_value, var_description, user_id)
+   VALUES ('mobilepay', 'webhook_installation_url', 'https://ledger.example.com/saldi', 'Public HTTPS installation URL for MobilePay webhooks', 0);
+   ```
+
+   If the lookup returned one row and you need to change its address, update that setting instead.
+
+   ```sql
+   UPDATE settings
+   SET var_value = 'https://ledger.example.com/saldi'
+   WHERE var_grp = 'mobilepay' AND var_name = 'webhook_installation_url';
+   ```
+
+   If the lookup returned multiple rows, have the database operator reconcile them to a single setting before continuing.
+
+3. Rerun the lookup and confirm it returns one row with the intended address. Save the account's MobilePay agreement details in Settings and click **Connect webhook**. If the address is missing or invalid, Saldi reports the configuration error before requesting a Vipps access token.
+
+4. If the callback URL changed, verify that Vipps delivers events to the new callback. Then have the merchant agreement's operator remove the old registration in Vipps using the recorded ID and full URL. Saldi's **Delete webhook** action now matches the newly configured callback.
+
+---
+
 *© Saldi.dk ApS — https://saldi.dk/*
 
 ---

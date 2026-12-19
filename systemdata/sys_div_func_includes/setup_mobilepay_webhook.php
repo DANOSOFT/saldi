@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- payments/mobilepay/mobilepay.php --- ver 5.1.1 --- 2026.11.13 ---
+// --- systemdata/sys_div_func_includes/setup_mobilepay_webhook.php --- ver 5.1.1 --- 2026-12-18 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -29,6 +29,9 @@
 // 20261002 SS Started from Indstillinger » Integrationer » MobilePay (phase 4b): needs settings.integrations write, prints nothing, goes back to the drawer with webhook=ok or webhook=fail (the reason in the session).
 //             The commented-out list/delete experiments and the stray blank line before <?php are gone.
 // 20261113 CDX/NTR Align the file header with the release version and history conventions.
+// 20261217 CDX/NTR SST-1060 Register the configured MobilePay callback URL and reject missing or invalid configuration before contacting Vipps.
+// 20261218 CDX/NTR SST-1060 Let installation operators configure the actual public path of the webhook receiver.
+/** @var string $db Current account database, set by ../../includes/online.php. */
 @session_start();
 $s_id = session_id();
 
@@ -39,6 +42,7 @@ include ("../../includes/std_func.php");
 include_once(__DIR__ . "/../settingsRegistry.php");
 include_once(__DIR__ . "/../../includes/settings/components.php");
 include_once(__DIR__ . "/../../includes/settings/integrations.php");
+include_once(__DIR__ . '/../../includes/stdFunc/mobilepayWebhookSync.php');
 
 if (function_exists('require_permission')) {
 	require_permission('settings.integrations', 'write');
@@ -64,13 +68,18 @@ $cfg = settings_mobilepay_config();
 if ($cfg['client_id'] === '') {
 	mobilepay_webhook_fail('client_id', $back);
 }
+$urls = mobilepay_webhook_configured_urls();
+$callbackUrl = mobilepay_webhook_expected_url($urls['baseUrl'], $db, $urls['installationUrl']);
+if ($callbackUrl === null) {
+	mobilepay_webhook_fail(st_txt('settings.mobilepay_webhook.setup_needs_installation_url|Bed installationsadministratoren om at konfigurere en gyldig HTTPS-adresse til MobilePay-webhooken (webhook_installation_url eller webhook_base_url).'), $back);
+}
 $accessToken = settings_mobilepay_token($cfg);
 if ($accessToken === '') {
 	mobilepay_webhook_fail('accesstoken', $back);
 }
 
 $data = json_encode(array(
-    'url' => "https://$_SERVER[SERVER_NAME]/pos/debitor/payments/mobilepay/webhook_recive.php?db=" . $db,
+    'url' => $callbackUrl,
     'events' => ['epayments.payment.authorized.v1', 'user.checked-in.v1', 'epayments.payment.cancelled.v1', 'epayments.payment.aborted.v1', 'epayments.payment.expired.v1', 'epayments.payment.terminated.v1']
 ));
 $res = settings_curl('https://api.vipps.no/webhooks/v1/webhooks', settings_mobilepay_headers($cfg, $accessToken), $data);

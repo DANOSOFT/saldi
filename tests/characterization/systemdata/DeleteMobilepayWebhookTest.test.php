@@ -7,7 +7,7 @@ require_once __DIR__ . '/../support/CharacterizationTestCase.php';
 /**
  * systemdata/sys_div_func_includes/delete_mobilepay_webhook.php deletes this account's MobilePay webhook at Vipps.
  * The agreement's webhook list can hold other accounts' and other servers' webhooks, so the page may only delete the
- * one whose url is the account's callback built from the configured webhook_base_url (scheme, host, port, path) with
+ * one whose url is the account's callback built from the configured installation or legacy base URL with
  * exactly this db, whatever host the page itself was opened on. Without that setting, with an empty list or no match
  * it deletes nothing and says why.
  *
@@ -18,6 +18,8 @@ require_once __DIR__ . '/../support/CharacterizationTestCase.php';
  * 20261216 CL/MMR SST-1060 Created: the page took the first webhook in the list, whoever it belonged to.
  *                 Codex review 1: ownership from webhook_base_url, not the request's host; results shown after every call.
  *                 Codex review 2: a base url with a query, fragment or credentials sends nothing either.
+ * 20261218 CDX/NTR SST-1060 Cover the configured installation URL for root and subdirectory installs.
+ * 20261218 CDX/NTR SST-1060 Verify that a backslash in either URL setting stops all Vipps calls.
  */
 final class DeleteMobilepayWebhookTest extends CharacterizationTestCase
 {
@@ -40,7 +42,8 @@ final class DeleteMobilepayWebhookTest extends CharacterizationTestCase
 	protected function setUp(): void
 	{
 		parent::setUp();
-		self::baseUrl('https://' . self::HOST);
+		self::configureUrl('https://' . self::HOST);
+		self::configureUrl(null, 'webhook_installation_url');
 	}
 
 	public static function tearDownAfterClass(): void
@@ -53,12 +56,12 @@ final class DeleteMobilepayWebhookTest extends CharacterizationTestCase
 		parent::tearDownAfterClass();
 	}
 
-	/** Sets (or with null removes) the account's mobilepay/webhook_base_url. */
-	private static function baseUrl(?string $url): void
+	/** Sets or removes a configured URL for the fixture account. */
+	private static function configureUrl(?string $url, string $setting = 'webhook_base_url'): void
 	{
-		self::rows("DELETE FROM settings WHERE var_grp = 'mobilepay' AND var_name = 'webhook_base_url'");
+		self::rows("DELETE FROM settings WHERE var_grp = 'mobilepay' AND var_name = $1", [$setting]);
 		if ($url !== null) {
-			self::rows("INSERT INTO settings (var_name, var_grp, var_value, var_description, user_id) VALUES ('webhook_base_url', 'mobilepay', $1, 'chartest', 0)", [$url]);
+			self::rows("INSERT INTO settings (var_name, var_grp, var_value, var_description, user_id) VALUES ($1, 'mobilepay', $2, 'chartest', 0)", [$setting, $url]);
 		}
 	}
 
@@ -160,13 +163,14 @@ final class DeleteMobilepayWebhookTest extends CharacterizationTestCase
 		return [[null], [''], ['http://' . self::HOST], ['https://'], ['pos.example.test'],
 			['https://' . self::HOST . '/other.php?view=1'], ['https://' . self::HOST . '/other.php#info'], ['https://user@' . self::HOST],
 			['https://' . self::HOST . ' bad'], ['https://' . self::HOST . '/bad path'], ["https://" . self::HOST . "/sh\top"],
+			['https://' . self::HOST . '\\shop'],
 			["https://" . self::HOST . "\x01/shop"], ["https://" . self::HOST . "/sh\x7Fop"]];
 	}
 
 	#[\PHPUnit\Framework\Attributes\DataProvider('unusableBaseUrls')]
 	public function testWithoutAValidBaseUrlNothingIsSentToVipps(?string $baseUrl): void
 	{
-		self::baseUrl($baseUrl);
+		self::configureUrl($baseUrl);
 		$db = self::tenantDb();
 		$page = self::openPage([
 			['id' => 'own-1', 'url' => self::callbackUrl(self::ALIAS, $db)],
@@ -179,13 +183,54 @@ final class DeleteMobilepayWebhookTest extends CharacterizationTestCase
 
 	public function testABaseUrlInASubdirectoryWithSurroundingSpacesIsUsedTrimmed(): void
 	{
-		self::baseUrl(' https://' . self::HOST . "/shop/\t");
+		self::configureUrl(' https://' . self::HOST . "/shop/\t");
 		$db = self::tenantDb();
 		$page = self::openPage([
 			['id' => 'root', 'url' => self::callbackUrl(self::HOST, $db)],                                              // the host's root, not the shop
 			['id' => 'shop', 'url' => self::callbackUrl(self::HOST, $db, 'webhook_recive.php', '/shop/pos/debitor/payments/mobilepay/')],
 		]);
 		self::assertSame([self::API . '/shop'], self::deletes($page['calls']));
+	}
+
+	/** @return list<array{string}> */
+	public static function installationPaths(): array
+	{
+		return [[''], ['/saldi'], ['/pos']];
+	}
+
+	#[\PHPUnit\Framework\Attributes\DataProvider('installationPaths')]
+	public function testInstallationUrlUsesItsOwnPath(string $installationPath): void
+	{
+		$host = 'merchant.example.test:8443';
+		$db = self::tenantDb();
+		if ($installationPath === '') {
+			self::configureUrl(null);
+		}
+		self::configureUrl(" https://$host$installationPath/ ", 'webhook_installation_url');
+		$page = self::openPage([
+			['id' => 'legacy-host', 'url' => self::callbackUrl(self::HOST, $db)],
+			['id' => 'extra-pos', 'url' => self::callbackUrl($host, $db, 'webhook_recive.php', "$installationPath/pos/debitor/payments/mobilepay/")],
+			['id' => 'configured', 'url' => self::callbackUrl($host, $db, 'webhook_recive.php', "$installationPath/debitor/payments/mobilepay/")],
+		]);
+		self::assertSame([self::API . '/configured'], self::deletes($page['calls']));
+	}
+
+	/** @return list<array{string}> */
+	public static function unusableInstallationUrls(): array
+	{
+		return [
+			['http://merchant.example.test/saldi'],
+			['https://merchant.example.test/saldi\\pos'],
+		];
+	}
+
+	#[\PHPUnit\Framework\Attributes\DataProvider('unusableInstallationUrls')]
+	public function testInvalidInstallationUrlDoesNotFallBackToLegacyUrl(string $installationUrl): void
+	{
+		self::configureUrl($installationUrl, 'webhook_installation_url');
+		$page = self::openPage([['id' => 'legacy', 'url' => self::callbackUrl(self::HOST, self::tenantDb())]]);
+		self::assertSame([], $page['calls']);
+		self::assertStringContainsString('webhook_installation_url', $page['html']);
 	}
 
 	public function testAnEmptyListDeletesNothingAndSaysSo(): void
