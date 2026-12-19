@@ -464,7 +464,7 @@ Not part of this ticket's estimate; listed so the estimate has something to pric
 | Payable account setting | `settings` table; no migration if an existing group is reused |
 | Exactly-once check (§4) | A `pool_transfers` table with `UNIQUE (content_hash, forsoeg)` and its idempotent migration in `includes/betweenUpdates.php`, hashing at transfer time, and the insert conflict handled as the decision point rather than a `SELECT` (§4.5) |
 | Transferred-but-visible pool entry | Out of scope (§3 step 5). Only in play if Q7 is answered against the move behaviour, and then it is a new transfer path, not a marker |
-| `findtekst` ids for the dialog | Allocate at implementation time from above master's then-current maximum in `importfiler/tekster.csv`, and check the in-flight branches before pushing — do not reserve ids from this document. See the note below |
+| `findtekst` keys for the dialog | Reuse applicable shared keys and seed new descriptive keys in `importfiler/tekster_keyed.tsv` following the [translation convention](../ai/convention_findtekst_keys.md). |
 
 **On the text ids.** An earlier revision of the row above named the branches holding particular
 ids. It was accurate when written and wrong within the hour, and by the time it was reviewed it was
@@ -473,19 +473,9 @@ meanwhile reached master from other work entirely. SST-769's 5155 had moved to 5
 document's own branches went on to collide the same way — SST-796 was pushed on 5241/5242, moved to
 5246/5247 when master took those, and then to 5248/5249 when master took those too.
 
-The lesson is not that the list needed better upkeep; a list of this kind cannot be kept current in
-a document. Ids are allocated by appending to a shared file with no reservation mechanism, so the
-only reliable step is to read the file at the moment of implementation. A snapshot is given here
-only to show the order of magnitude, and is deliberately dated rather than maintained: as of
-2026-09-29, master's highest id was 5247, and the unmerged SST-769 and SST-796 held 5153/5154/5234
-and 5248/5249. Anyone implementing this should ignore those numbers and check the file.
-
-Worth its own ticket: the collisions above cost three renumbering rounds across two PRs. Git does
-raise a merge conflict when both sides append at end-of-file, which is how each round was in fact
-caught — but the conflict only says the two tails differ, not that an id is duplicated, and the
-obvious resolution of keeping both sides produces exactly the duplicate. A row inserted mid-file
-rather than appended would merge cleanly and duplicate with no signal at all. A uniqueness check on
-`tekster.csv` in CI would name the problem directly, at push time rather than at review time.
+The `tekster` guardrail now checks numeric IDs for duplicates. Descriptive keys
+let dialog translations be named by purpose without coordinating numeric IDs
+across branches.
 
 ### 9.1 Estimate
 

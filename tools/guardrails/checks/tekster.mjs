@@ -21,6 +21,7 @@
 // 20261029 CDX/NTR Validate standard/custom descriptive-key TSVs and keyed fallbacks.
 // 20261029 CDX/NTR Require new custom overrides to purge standard translations already cached by tenants.
 // 20261029 CDX/NTR Check keyed TSV ordering when either adjacent row was added.
+// 20261218 CDX/NTR Point numeric translation diagnostics to descriptive keys for new texts.
 
 import { splitLines } from "../lib/changeset.mjs";
 
@@ -96,7 +97,7 @@ function checkCsv(ctx, file, findings) {
     findings.push({
       path: CSV,
       line: dup.line,
-      message: `id ${dup.fields[0]} is already used on line ${dup.first}. Another branch took it first; give this text a new id above the current maximum.`,
+      message: `id ${dup.fields[0]} is already used on line ${dup.first}. For new text, use a descriptive key in ${KEYED_TSV} and update its lookup.`,
     });
   }
 
@@ -130,8 +131,8 @@ function checkCsv(ctx, file, findings) {
         line: after.line,
         message:
           `id ${id}'s text changed, but tenants keep the old text: findtekst() prefers the row cached in their tekster table. ` +
-          `Either give the new text a new id, or add deleteStaleTekst(${id}, '<old text>') at the end of ${UPDATES} ` +
-          `(includes/opdat_func/deleteStaleTekst.php).`,
+          `Add deleteStaleTekst(${id}, '<old text>') at the end of ${UPDATES} to update this id. ` +
+          `For a distinct translation, keep this row and add a descriptive key in ${KEYED_TSV}.`,
       });
     }
   }
@@ -218,7 +219,11 @@ function checkFallbacks(ctx, findings) {
         if (/[$}]/.test(fallback) || fallback.trim() === "") continue;
         const row = csv.get(id);
         if (!row) {
-          findings.push({ path: file.path, line, message: `findtekst('${id}|...'): id ${id} is not in ${CSV}; add the row in the same change.` });
+          findings.push({
+            path: file.path,
+            line,
+            message: `findtekst('${id}|...'): id ${id} is missing from ${CSV}. Use an existing id for legacy text or a descriptive key in ${KEYED_TSV} for new text.`,
+          });
           continue;
         }
         const wanted = normalise(fallback);

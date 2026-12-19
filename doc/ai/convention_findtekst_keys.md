@@ -5,8 +5,9 @@ stored in the `tekster` table. Historically each text was identified by a numeri
 `tekst_id`. A `tekst_key` column now holds a descriptive string key, and
 `findtekst()` resolves either one.
 
-**For new texts, prefer a string key over a numeric id.** Numeric ids are opaque
-(`findtekst(917, …)` tells you nothing) and force you to hunt for a free integer.
+**Use a descriptive string key for each new translation.** Reuse an existing
+key when it has the same purpose. Add new standard translations to
+`importfiler/tekster_keyed.tsv` in the same change as the lookup.
 
 ## Key format
 
@@ -19,8 +20,8 @@ stored in the `tekster` table. Historically each text was identified by a numeri
   (and self-healed into the table) until a translator fills it in.
 - Seed keys in `importfiler/tekster_keyed.tsv` as raw tab-separated rows in the
   form `tekst_key<TAB>Dansk<TAB>English<TAB>Norsk`. Keep them in alphanumeric
-  order by key so the file stays scannable. `importfiler/tekster.csv` remains
-  exclusively for numeric `tekst_id` rows.
+  order by key so the file stays scannable. Use `importfiler/tekster.csv` to
+  maintain existing numeric `tekst_id` translations.
 - Installation-specific keyed translations use the same format in
   `importfiler/egne_tekster_keyed.tsv`. A matching key there overrides the
   standard keyed TSV; keys absent there fall through to `tekster_keyed.tsv`.
