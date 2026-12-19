@@ -58,6 +58,7 @@
 // 20261120 CL/ASR Comment of st_hent_first_error(): the cash journal keeps Hent for an invoice left waiting after both settings are on (owner, 20 Nov 2026), so the rule no longer gives that as its reason.
 // 20261130 CL/MMR SST-1052 New checks 'no_control_chars' and 'ftp_folder' (st_refuses_control_chars()): a field whose submitted text has a line break or other control character (folders also ";") is refused (text 5211), also at the start or end.
 // 20261219 CL/MMR SST-1173 An account field refuses a heading (H) or sum account (Z) with its own message (st_account_error(), text settings.account.not_posting_account): nothing can be posted on them, e.g. a till's difference account.
+//                 The kontotype is compared as stored (D or S exactly, as the report Regnskab reads it), so a lower-case d or s is refused too (Codex r1).
 include_once(__DIR__ . '/SettingsService.php');
 include_once(__DIR__ . '/../stdFunc/ordersWaitingForHent.php');
 // The matrix check and the discount transfer run on a POST before any virtual value is read, so load them up front.
@@ -211,7 +212,7 @@ function st_account(string $kontonr): ?array
 		return null;
 	}
 	$r = db_fetch_array(db_select("select beskrivelse, kontotype from kontoplan where regnskabsaar = '" . (int) $regnaar . "' and kontonr = '" . db_escape_string($kontonr) . "'", __FILE__ . " linje " . __LINE__));
-	return $r ? array('name' => (string) $r['beskrivelse'], 'kontotype' => strtoupper(trim((string) $r['kontotype']))) : null;
+	return $r ? array('name' => (string) $r['beskrivelse'], 'kontotype' => trim((string) $r['kontotype'])) : null;
 }
 
 function st_account_name(string $kontonr): ?string
@@ -223,6 +224,7 @@ function st_account_name(string $kontonr): ?string
 /**
  * Why an account field cannot take this account: 5734 when it is not in the chart, a text key when it is a heading (H)
  * or a sum account (Z), which nothing can be posted on (SST-1173); null for an operating (D) or balance (S) account.
+ * The type must be D or S exactly, as finans/regnskab.php reads it: a lower-case d or s is refused too.
  *
  * @return int|string|null
  */

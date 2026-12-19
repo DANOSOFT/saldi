@@ -15,6 +15,7 @@
 //
 // History:
 // 20261219 CL/MMR SST-1173 Created.
+// 20261219 CL/MMR SST-1173 A lower-case d or s is refused too, and stored() fails on a missing POS row (Codex r1).
 
 declare(strict_types=1);
 
@@ -28,6 +29,9 @@ final class SettingsPostingAccountTest extends CharacterizationTestCase
     private const OPERATING = 59201;
     private const BALANCE = 59202;
     private const SUM = 59290;
+    /** The same kind of accounts with the type in lower case, which the report Regnskab does not read (it takes D and S only). */
+    private const LOWER_OPERATING = 59203;
+    private const LOWER_BALANCE = 59204;
 
     /** The refusal as drawn in Danish (settings.account.not_posting_account). */
     private const NOT_POSTING = 'Kontoen skal være en drifts- eller statuskonto, ikke en overskrift eller en sumkonto.';
@@ -47,11 +51,13 @@ final class SettingsPostingAccountTest extends CharacterizationTestCase
         // One till, without accounts yet.
         self::rows("INSERT INTO grupper (beskrivelse, kode, kodenr, art, box1, box2, box3, box7, fiscal_year) VALUES ('POS_valg', '', '1', 'POS', '1', '', '0', '0', $1)", [$y]);
         self::rows("INSERT INTO grupper (beskrivelse, kode, kodenr, art, box8, box9, fiscal_year) VALUES ('Pos valg', '', '2', 'POS', '', '', $1)", [$y]);
-        self::rows("DELETE FROM kontoplan WHERE regnskabsaar = $1 AND kontonr IN (" . implode(', ', [self::HEADING, self::OPERATING, self::BALANCE, self::SUM]) . ")", [$y]);
+        self::rows("DELETE FROM kontoplan WHERE regnskabsaar = $1 AND kontonr IN (" . implode(', ', [self::HEADING, self::OPERATING, self::BALANCE, self::SUM, self::LOWER_OPERATING, self::LOWER_BALANCE]) . ")", [$y]);
         self::rows("INSERT INTO kontoplan (kontonr, beskrivelse, kontotype, moms, fra_kto, til_kto, regnskabsaar, primo, saldo) VALUES
             (" . self::HEADING . ", 'SST1173 Kasser', 'H', '', 0, 0, $1, 0, 0),
             (" . self::OPERATING . ", 'SST1173 Kassedifference', 'D', '', 0, 0, $1, 0, 0),
             (" . self::BALANCE . ", 'SST1173 Kasse', 'S', '', 0, 0, $1, 0, 0),
+            (" . self::LOWER_OPERATING . ", 'SST1173 drift med lille d', 'd', '', 0, 0, $1, 0, 0),
+            (" . self::LOWER_BALANCE . ", 'SST1173 status med lille s', 's', '', 0, 0, $1, 0, 0),
             (" . self::SUM . ", 'SST1173 Kasser i alt', 'Z', '', " . self::OPERATING . ", " . self::BALANCE . ", $1, 0, 0)", [$y]);
     }
 
@@ -148,7 +154,9 @@ final class SettingsPostingAccountTest extends CharacterizationTestCase
         [$kodenr, $box] = ['pos.tills.cash_account.1' => ['1', 'box2'], 'pos.tills.interim_account.1' => ['2', 'box8'],
             'pos.tills.difference_account.1' => ['2', 'box9']][$key];
         $row = self::one("SELECT $box AS v FROM grupper WHERE art = 'POS' AND kodenr = '$kodenr' AND fiscal_year = $1", [self::$fx->regnaar()]);
-        return explode("\t", (string) ($row['v'] ?? ''))[0];
+        self::assertNotNull($row, "the till's settings row (grupper POS $kodenr) is still there");
+        self::assertArrayHasKey('v', $row);
+        return explode("\t", (string) $row['v'])[0];
     }
 
     /** @return array<string, array{string}> the till's account fields */
@@ -168,6 +176,8 @@ final class SettingsPostingAccountTest extends CharacterizationTestCase
         foreach (self::tillAccountFields() as $name => [$key]) {
             $cases["$name, a heading"] = [$key, self::HEADING];
             $cases["$name, a sum account"] = [$key, self::SUM];
+            $cases["$name, an operating account typed d"] = [$key, self::LOWER_OPERATING];
+            $cases["$name, a balance account typed s"] = [$key, self::LOWER_BALANCE];
         }
         return $cases;
     }
