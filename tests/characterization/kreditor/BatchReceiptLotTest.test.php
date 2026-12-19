@@ -23,6 +23,7 @@
 // History:
 // 20261218 CL/MMR SST-1084 Created.
 // 20261219 CL/MMR SST-1084 A pending reservation on the received lot is moved, not deleted, and a delivered sale is counted by one receipt only (Codex r1).
+// 20261219 CL/MMR SST-1084 A sale reserved against two purchase lines keeps the other line's reservation until that line's own receipt (Codex r2).
 
 require_once __DIR__ . '/../support/CharacterizationTestCase.php';
 
@@ -271,5 +272,41 @@ final class BatchReceiptLotTest extends CharacterizationTestCase
             self::rows('SELECT linje_id, batch_kob_id, batch_salg_id FROM reservation WHERE vare_id = $1', [$item['id']]),
             'no reservation left on the purchase line; the pending one is on LOT-B'
         );
+    }
+
+    public function test_a_sale_reserved_against_two_purchase_lines_keeps_the_other_lines_reservation_until_its_own_receipt(): void
+    {
+        $item = $this->batchItem();
+        $p1 = $this->purchase($item, 5);
+        $p2 = $this->purchase($item, 1);
+        $this->receivedLotWithDeliveredSale($item, $p1);
+        // Sale Y reserves one incoming unit on each purchase line: two pending rows with the same sale line id.
+        $saleLine = 987657;
+        foreach ([$p1, $p2] as $po) {
+            self::rows(
+                'INSERT INTO reservation (linje_id, batch_kob_id, batch_salg_id, vare_id, antal, lager) VALUES ($1, NULL, $2, $3, 1, 1)',
+                [$po['line'], -$saleLine, $item['id']]
+            );
+        }
+        $this->receive($p1, 2, 'LOT-B');
+
+        $lotB = self::lots($p1)['LOT-B'];
+        $this->assertEqualsWithDelta(1, (float)$lotB['rest'], 0.001, 'LOT-B counts the delivered sale once');
+        $rows = self::rows('SELECT linje_id, batch_kob_id, batch_salg_id FROM reservation WHERE vare_id = $1 ORDER BY linje_id', [$item['id']]);
+        $expected = [
+            ['linje_id' => (string)$p2['line'], 'batch_kob_id' => null, 'batch_salg_id' => (string)-$saleLine],
+            ['linje_id' => (string)$saleLine, 'batch_kob_id' => $lotB['id'], 'batch_salg_id' => '0'],
+        ];
+        usort($expected, fn (array $a, array $b): int => (int)$a['linje_id'] <=> (int)$b['linje_id']);
+        $this->assertSame($expected, $rows, 'P1\'s unit of Y is on LOT-B; P2\'s row still waits for P2');
+
+        $this->receive($p2, 1, 'LOT-C');
+        $lotC = self::lots($p2)['LOT-C'];
+        $this->assertSame(
+            [$lotB['id'], $lotC['id']],
+            array_column(self::rows('SELECT batch_kob_id FROM reservation WHERE vare_id = $1 AND linje_id = $2 AND batch_salg_id = 0 ORDER BY batch_kob_id', [$item['id'], $saleLine]), 'batch_kob_id'),
+            'one unit of Y on each lot'
+        );
+        $this->assertSame([], self::rows('SELECT * FROM reservation WHERE linje_id IN ($1, $2)', [$p1['line'], $p2['line']]), 'nothing left on the purchase lines');
     }
 }
