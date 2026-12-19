@@ -1,5 +1,5 @@
 <?php
-// ----------------systemdata/settingsRegistry.php --- Settings search Phase 1 --- 2026-11-14 ----
+// ----------------systemdata/settingsRegistry.php --- Settings search Phase 1 --- 2026-11-18 ----
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -102,6 +102,8 @@
 // 20261110 CDX/ASR Improve role search aliases and name the shared people list and activity log clearly.
 // 20261114 CL/ASR Abonnement & konto is no longer found by 'nulstil regnskab' and 'reset': the reset moved to the admin panel.
 // 20261114 CL/ASR Integration: nor is the old kontoindstillinger page, which no longer offers Nulstil either.
+// 20261118 CL/MMR SD-815 E-faktura (diverse.php?sektion=einvoice_valg, the regnskab's e-invoice provider) is an entry under Integrationer with the rule einvoiceProviderChoice.
+//                 It is listed only when the server offers the choice (einvoice_provider_choice_visible(), systemdata/diverseIncludes/einvoiceProvider.php), as the old Diverse menu did.
 
 if (!function_exists('getSettingsRegistry')) {
 	function getSettingsRegistry() {
@@ -183,6 +185,8 @@ if (!function_exists('getSettingsRegistry')) {
 			array('key' => 'stripe_valg',           'group' => 'integrations', 'url' => 'diverse.php?sektion=stripe_valg',          'category' => 'integrations', 'visibilityRule' => 'stripeOperator', 'labelDa' => 'Stripe abonnement', 'labelEn' => 'Stripe subscriptions',
 				'keywords' => array('stripe','subscription','subscriptions','abonnement','recurring payment','recurring billing','checkout','webhook','webhook secret','secret key','api key stripe',
 					'kortbetaling','card payment','betalingslink','payment link','tax rate','vat rate id','base url','bogholder email','bookkeeper email','stripe mode','test mode','live mode')),
+			array('key' => 'einvoice_valg',         'group' => 'integrations', 'url' => 'diverse.php?sektion=einvoice_valg',        'category' => 'integrations', 'visibilityRule' => 'einvoiceProviderChoice', 'labelDa' => 'E-faktura', 'labelEn' => 'E-invoicing', 'labelNo' => 'E-faktura',
+				'keywords' => array('e-faktura','e-invoice','e-invoicing','einvoice','peppol','semantic','easyubl','nemhandel','e-faktura udbyder','e-invoice provider','efaktura')),
 			array('key' => 'labels',                'group' => 'items', 'url' => 'labels.php',                              'category' => 'documents', 'textId' => 791,
 				'keywords' => array('label printer template','price tag design','price label','barcode label layout','product label template','sticker template','label size','label width and height','label columns and rows','label font size','label margins','show item number on label','show barcode on label','mærkater','label editor','vareetiket','klistremerker','skriftstørrelse',
 					'dymo','dymo 11354','brother printer','brother 22606','label print html code','product card label html','a4 label sheet','simple labels','label templates')),
@@ -761,6 +765,13 @@ if (!function_exists('getSettingsGroups')) {
 				case 'stripeOperator':
 					// Subscriptions (Stripe) only in the operator ledger (spec G9.6); the page itself still opens by its url.
 					if (!settings_stripe_operator()) {
+						return false;
+					}
+					break;
+				case 'einvoiceProviderChoice':
+					// SD-815: E-faktura only when the server offers the provider choice (Semantic set up and its launch flag on).
+					include_once(__DIR__ . '/diverseIncludes/einvoiceProvider.php');
+					if (!function_exists('einvoice_provider_choice_visible') || !einvoice_provider_choice_visible()) {
 						return false;
 					}
 					break;
