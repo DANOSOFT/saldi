@@ -1,9 +1,45 @@
 <?php
-require_once('../../includes/connect.php');
-require_once('../../includes/db_query.php');
+// API keys give access to a ledger's data, so only a logged-in administrator of the master database may manage them (SD-661).
+
+/**
+ * Injected by ../../includes/connect.php, included below:
+ * @var string $sqdb
+ * Injected by ../../includes/online.php, included below:
+ * @var string $db
+ * @var string $brugernavn_raw
+ */
+
+@session_start();
+$s_id = session_id();
+$webservice = true; // online.php returns 'Session expired' instead of printing its login redirect
+
+ob_start(); // online.php may print page output; this page answers JSON only
+require_once(__DIR__ . '/../../includes/connect.php');
+require_once(__DIR__ . '/../../includes/db_query.php');
+
+// A session of a ledger is refused here, before online.php: for a ledger it records activity, can close the
+// ledger, and for a closed one prints a page and exits, none of which belongs on this page.
+$sessionRow = db_fetch_array(db_select("SELECT db FROM online WHERE session_id = '" . db_escape_string($s_id) . "'", __FILE__ . " linje " . __LINE__));
+if (!$sessionRow || $sessionRow['db'] != $sqdb) {
+    while (ob_get_level()) { ob_end_clean(); }
+    header('Content-Type: application/json');
+    http_response_code($sessionRow ? 403 : 401);
+    echo json_encode(['error' => true, 'message' => 'Access denied']);
+    exit;
+}
+
+$online_result = include(__DIR__ . '/../../includes/online.php');
+require_once __DIR__ . '/../../includes/stdFunc/masterAdminRight.php';
+while (ob_get_level()) { ob_end_clean(); }
 
 // Set headers
 header('Content-Type: application/json');
+
+if ($online_result === 'Session expired' || $db != $sqdb || !masterUserHasAdminRights($brugernavn_raw)) {
+    http_response_code($online_result === 'Session expired' ? 401 : 403);
+    echo json_encode(['error' => true, 'message' => 'Access denied']);
+    exit;
+}
 
 // Helper function to generate a secure API key
 function generateApiKey() {
