@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- debitor/rental.php --- lap 4.0.1 --- 2021-03-25 ---
+// --- debitor/rental.php --- ver 5.1.1 --- 2026-12-18 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -20,10 +20,12 @@
 // but WITHOUT ANY KIND OF CLAIM OR WARRANTY.
 // See GNU General Public License for more details.
 //
-// Copyright (c) 2020-2021 Saldi.dk ApS
+// Copyright (c) 2020-2026 Danosoft ApS
 // ----------------------------------------------------------------------
-/*print "<!-- debitor/rental.php -->\n"*/;
 // 20220926 MSC - Implementing new design
+// 20261218 CDX/ASR Require an explicit booking licence before booking access, loading it before online.php switches databases.
+
+/*print "<!-- debitor/rental.php -->\n"*/;
 
 ob_start();
 @session_start();
@@ -35,8 +37,10 @@ $hreftext=0;
 $cancel=$rtPeriodCustomer=$udskriv=$valg=NULL;
 $rtId = array();
 
-include("../includes/connect.php");
-include("../includes/online.php");
+include(__DIR__ . "/../includes/connect.php");
+include_once(__DIR__ . "/../includes/bookingAccess.php");
+include(__DIR__ . "/../includes/online.php");
+require_booking_access(is_feature_licensed('booking'));
 include("../includes/std_func.php");
 include("../includes/udvaelg.php");
 

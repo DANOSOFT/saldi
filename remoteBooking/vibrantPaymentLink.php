@@ -12,13 +12,16 @@
 //                 The request is vibrant_create_payment_link() (includes/vibrantPayment.php), which logs a failed request instead of printing it.
 //                 The binding and the stored booking row are read through ifset() (Codex round 31).
 // 20261202 CL/MMR SST-841 Codex round 34: the binding is booking_bind_payment_link(); a binding that cannot be written answers "No payment link".
+// 20261218 CDX/ASR Require the requested tenant to have booking enabled before public booking access.
 require_once __DIR__ . "/../includes/connect.php";
 include_once(__DIR__ . "/../includes/std_func.php");
 include_once(__DIR__ . "/../includes/publicTenantDb.php");
+include_once(__DIR__ . "/../includes/bookingAccess.php");
 include_once(__DIR__ . "/../includes/vibrantPayment.php");
 $customerData = json_decode(file_get_contents("php://input"), true);
 
 $db = public_tenant_db($customerData["db"] ?? '');
+require_booking_access(booking_enabled_for_database($db), true);
 $connection = db_connect($sqhost, $squser, $sqpass, $db);
 if (!rental_payment_ready($db)) {
     // the payment columns come with the login update; never alter the schema from this public page

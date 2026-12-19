@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- includes/betweenUpdates.php --- ver 5.1.1 --- 2026.12.10
+// --- includes/betweenUpdates.php --- ver 5.1.1 --- 2026.12.18
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -88,6 +88,7 @@
 // 20261130 CL/LH The automatic AI scan's columns on pool_files (includes/structure/poolScanSchema.php), last in the file.
 // 20261201 CDX/NTR Load the pool scan schema helper from includes/structure.
 // 20261210 CL/MMR A company the roles migration left without an Administrator gets one once (perm_ensure_an_administrator(), flag permissions/admin_fallback).
+// 20261218 CDX/ASR Create missing master licence tables so administrators can explicitly enable booking.
 
 /**
  * Injected by includes/connect.php via the entry page that includes this file:
@@ -1104,6 +1105,12 @@ if (perm_tables_ready() && !db_fetch_array(db_select($qtxt, __FILE__ . " linje "
 	} catch (Throwable $e) {
 		error_log('perm_ensure_an_administrator: ' . $e->getMessage());
 	}
+}
+
+// 20261218 CDX/ASR Booking is opt-in. The master table holds explicit admin grants; no tenant is enabled here.
+if (isset($GLOBALS['db'], $GLOBALS['sqdb'])) {
+	include_once(__DIR__ . '/structure/licenseFeaturesSchema.php');
+	license_features_schema();
 }
 
 ?>

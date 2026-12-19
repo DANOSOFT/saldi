@@ -24,6 +24,7 @@
 // History:
 // 20261105 CL/LH Created.
 // 20261115 CL/ASR Integration: The regnskab is a copy of a fresh installation (PublicBookingDatabase), as master's test environment (2bd490c6) has no template to clone; the session is CharacterizationEnv::sessionId(), master's replacement for SESSION_ID.
+// 20261218 CDX/ASR PublicBookingDatabase now registers and explicitly licences the booking tenant.
 
 require_once __DIR__ . '/../support/CharacterizationTestCase.php';
 require_once __DIR__ . '/support/PublicBookingDatabase.php';
@@ -41,18 +42,6 @@ final class RemoteBookingLinkTest extends CharacterizationTestCase
         $booking = PublicBookingDatabase::name('_rb_1');
         PublicBookingDatabase::create(static::class, $booking);
         self::$booking = $booking; // from here on tearDownAfterClass() drops it, whatever fails below
-        $master = CharacterizationEnv::connect(CharacterizationEnv::masterDb());
-        try {
-            CharacterizationEnv::rows(
-                $master,
-                "INSERT INTO regnskab (regnskab, dbhost, dbuser, db, version, sidst, brugerantal, posteringer, lukket, administrator)
-                 SELECT 'chartest_booking', dbhost, dbuser, $1, version, sidst, brugerantal, 1000000, '', administrator
-                 FROM regnskab WHERE db = $2",
-                [$booking, CharacterizationEnv::testDb()]
-            );
-        } finally {
-            pg_close($master);
-        }
     }
 
     public static function tearDownAfterClass(): void

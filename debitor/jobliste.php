@@ -1,5 +1,5 @@
 <?php
-// ------------debitor/jobliste.php---patch 4.1.0 ----2025-09-11--------------
+// ------------debitor/jobliste.php---ver 5.1.1 ----2026-12-18--------------
 //                           LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -16,10 +16,11 @@
 // See GNU General Public License for more details.
 // http://www.saldi.dk/dok/GNU_GPL_v2.html
 //
-// Copyright (c) 2003-2025 Saldi.dk ApS
+// Copyright (c) 2003-2026 Danosoft ApS
 // ----------------------------------------------------------------------
-
+//
 //20250910  LOE -Modified the top menu to sync with the rest of the system
+// 20261218 CDX/ASR Load master licences before tenant connection for booking navigation.
 ob_start();
 @session_start();
 $s_id=session_id();
@@ -31,6 +32,7 @@ $dk_dg=NULL; $vis_projekt=NULL;
 $firmanavn=NULL; $firmanavn_ant=NULL; $hurtigfakt=NULL; $konto_id=NULL; $linjebg=NULL; $skriv=NULL; $totalkost=NULL; $understreg=NULL;
 
 include("../includes/connect.php");
+require_once __DIR__ . '/../includes/license_func.php';
 include("../includes/online.php");
 include("../includes/std_func.php");
 include("../includes/udvaelg.php");

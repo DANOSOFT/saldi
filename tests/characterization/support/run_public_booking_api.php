@@ -45,9 +45,15 @@
 // 20261105 CL/LH The output has what the session held after the script (RemoteBookingCustomerTest: createCust, then createBooking).
 // 20261105 CL/LH The booking page remoteBooking/index.php runs too, a visitor's sessions can live on between requests in a directory ("store:"), and the output has the session cookie the browser keeps (RemoteBookingCustomerTest: a browser without a cookie).
 // 20261116 CL/ASR Documents that updateBooking and Mit salg's createBooking read the session too (RemoteBookingRejectTest, BookingOrderVatTest).
+// 20261219 CDX/ASR Include payment link, polling and confirmation endpoints for licence-expiry completion regressions.
 
-if ($argc < 3 || !in_array($argv[1], ['remoteBooking/api.php', 'mysale/api.php', 'remoteBooking/index.php'], true)) {
-    fwrite(STDERR, "usage: php run_public_booking_api.php <remoteBooking/api.php|mysale/api.php|remoteBooking/index.php> <query string> [request body] [session id] [session JSON|store:<directory>]\n");
+$chartestScripts = [
+    'remoteBooking/api.php', 'mysale/api.php', 'remoteBooking/index.php',
+    'remoteBooking/vibrantPaymentIntent.php', 'mysale/vibrantPaymentIntent.php',
+    'remoteBooking/vibrantPaymentLink.php', 'mysale/vibrantPaymentLink.php', 'remoteBooking/sendMail.php', 'mysale/sendMail.php',
+];
+if ($argc < 3 || !in_array($argv[1], $chartestScripts, true)) {
+    fwrite(STDERR, "usage: php run_public_booking_api.php <" . implode('|', $chartestScripts) . "> <query string> [request body] [session id] [session JSON|store:<directory>]\n");
     exit(2);
 }
 $chartestScript = $argv[1];
