@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// ----------sager/kontrol_sager.php---ver 5.1.0---2026-11-04--------------
+// ----------sager/kontrol_sager.php---ver 5.1.1---2026-12-18--------------
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -31,6 +31,9 @@
 // 20261103 CL/MMR SD-799 The task names ("Opgave N") are shown in the user's language in the task menu, headings, task descriptions and e-mails.
 //                 The stored task name stays Danish.
 // 20261104 LOE SST-940 Format datotid through datotidTilTekst(), so a text date cannot stop the report.
+// 20261218 CL/MMR SST-1179 kontrolskema() starts the case's task lists empty, so a case without tasks no longer stops the control form with a count() TypeError.
+//                 Both task menus (control form and work sheet) list the case's tasks and one empty choice, without reading past the last task.
+//                 A new form starts with no chosen task ($opg_navn = '').
 
 @session_start();
 $s_id = session_id();
@@ -303,6 +306,7 @@ function kontrolskema() {
 	}
 	
 	// Visning af tjekskema, hvis tjekskema_id er sat
+	$opg_navn = ''; // a new form has no task yet
 	if ($tjekskema_id) {
 		$r                      = db_fetch_array(db_select("select * from tjekskema where sag_id='$sag_id' and tjekliste_id='$tjekpunkt_id' and id='$tjekskema_id'",__FILE__ . " linje " . __LINE__));
 		$tjekskema_id           = $r['id']*1;
@@ -399,6 +403,7 @@ function kontrolskema() {
 	$tjekpunktnavn = $r['tjekpunkt'];
 	
 	// Visning af opgaver fra sagen
+	$opgave_id = $opgave_nr = $opgave_sagsnr = $opgave_navn = $opgave_beskrivelse = $opgave_select_beskrivelse = array(); // a case without tasks has empty lists, not null
 	$x = 0;
 	$q = db_select("select * from opgaver where assign_to = 'sager' and assign_id = '$sag_id' order by nr",__FILE__ . " linje " . __LINE__);
 	while ($r = db_fetch_array($q)) {
@@ -488,12 +493,15 @@ function kontrolskema() {
 	print "<tr><td width=\"100%\" align=\"center\">\n";
 	print "<div style=\"#background-color:lightblue;height:40px;padding-top:5px;\"><p>".findtekst('3190|Vælg hvilken opgave skemaet hører til', $sprog_id).":&nbsp;\n";
 	print "<select style=\"width:110px;\" id=\"opgavenavn\" name=\"opgave\">\n";
-	for ($x=0;$x<=count($opgave_nr);$x++) {
+	// The chosen task first, then the others; the empty choice first when no task is chosen, else last.
+	if (!$opg_navn) print "<option value=\"\">&nbsp;</option>\n";
+	foreach (array_keys($opgave_nr) as $x) {
 		if ($opg_navn==$opgave_navn[$x]) print "<option title=\"".opgave_navn_txt($opgave_navn[$x])."&#013;$opgave_beskrivelse[$x]\" value=\"$opgave_id[$x]\">$opgave_select_beskrivelse[$x]&nbsp;</option>\n";
 	}
-	for ($x=0;$x<=count($opgave_nr);$x++) {
+	foreach (array_keys($opgave_nr) as $x) {
 		if ($opg_navn!=$opgave_navn[$x]) print "<option title=\"".opgave_navn_txt($opgave_navn[$x])."&#013;$opgave_beskrivelse[$x]\" value=\"$opgave_id[$x]\">$opgave_select_beskrivelse[$x]&nbsp;</option>\n";
 	}
+	if ($opg_navn) print "<option value=\"\">&nbsp;</option>\n";
 	print "</select></p></div>";
 	print "<div id=\"printableArea\">\n";
 	//print "<a style=\"float:right;\" href=\"javascript:window.print()\">Print</a>\n";
@@ -905,6 +913,7 @@ function arbejdsseddel() {
 	}
 	
 	// Visning af tjekskema, hvis tjekskema_id er sat
+	$opg_navn = ''; // a new form has no task yet
 	if ($tjekskema_id) {
 		$r                      = db_fetch_array(db_select("select * from tjekskema where sag_id='$sag_id' and tjekliste_id='$tjekpunkt_id' and id='$tjekskema_id'",__FILE__ . " linje " . __LINE__));
 		$tjekskema_id           = $r['id']*1;
@@ -1064,12 +1073,15 @@ function arbejdsseddel() {
 	print "<tr><td width=\"100%\" align=\"center\">\n";
 	print "<div style=\"#background-color:lightblue;height:40px;padding-top:5px;\"><p>".findtekst('3190|Vælg hvilken opgave skemaet hører til', $sprog_id).":&nbsp;\n"; 
 	print "<select style=\"width:110px;\" id=\"opgavenavn\" name=\"opgave\">\n";
-	for ($x=0;$x<=count($opgave_nr);$x++) {
+	// The chosen task first, then the others; the empty choice first when no task is chosen, else last.
+	if (!$opg_navn) print "<option value=\"\">&nbsp;</option>\n";
+	foreach (array_keys($opgave_nr) as $x) {
 		if ($opg_navn==$opgave_navn[$x]) print "<option title=\"".opgave_navn_txt($opgave_navn[$x])."&#013;$opgave_beskrivelse[$x]\" value=\"$opgave_id[$x]\">$opgave_select_beskrivelse[$x]&nbsp;</option>\n";
 	}
-	for ($x=0;$x<=count($opgave_nr);$x++) {
+	foreach (array_keys($opgave_nr) as $x) {
 		if ($opg_navn!=$opgave_navn[$x]) print "<option title=\"".opgave_navn_txt($opgave_navn[$x])."&#013;$opgave_beskrivelse[$x]\" value=\"$opgave_id[$x]\">$opgave_select_beskrivelse[$x]&nbsp;</option>\n";
 	}
+	if ($opg_navn) print "<option value=\"\">&nbsp;</option>\n";
 	print "</select></p><p><span id=\"dataText\"></span></p></div>";
 	print "<div id=\"printableArea\">\n";
 	//print "<a style=\"float:right;\" href=\"javascript:window.print()\">Print</a>\n";
