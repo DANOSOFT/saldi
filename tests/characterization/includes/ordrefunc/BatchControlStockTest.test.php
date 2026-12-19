@@ -14,6 +14,9 @@
 // 20261111 CL/MJ SST-960 The session id comes from CharacterizationEnv::sessionId(), as master's test database now gives one per run.
 // 20261112 CL/MJ SST-924 A credit note against a sale from a batch not received yet; "Opret som indkøb" names the new batch (CodeRabbit).
 // 20261215 CL/MJ SST-883 A credit note against a sale from a warehouse taken out of use goes back on a batch in the warehouse it is posted to (CodeRabbit).
+// 20261217 CL/MMR SST-1004 A delivery from a batch in another warehouse than the line's takes the stock off the batch's warehouse in lagerstatus.
+//                 A credit note against such a sale puts it back there, and an account without warehouses is left as it was (Codex).
+//                 A batch of another variant than the line's moves nothing (Codex).
 
 require_once __DIR__ . '/../../support/CharacterizationTestCase.php';
 
@@ -287,5 +290,244 @@ final class BatchControlStockTest extends CharacterizationTestCase
         $row = self::one('SELECT batch_kob_id, lager FROM batch_salg WHERE linje_id = $1', [self::lineId($note['id'])]);
         $this->assertSame($inOne, (int)$row['batch_kob_id'], 'the return row names the batch in warehouse 1');
         $this->assertSame(1, (int)$row['lager']);
+    }
+
+    /**
+     * SST-1004: an item with batch control in two warehouses. Batch one holds 5 in warehouse 1, batch two
+     * holds 4 in warehouse 2, and lagerstatus says the same. Warehouses 1 and 2 exist (art='LG') while
+     * $test runs, which gets the item and the two batch ids. Without $defined the account has no warehouses.
+     */
+    private function inTwoWarehouses(callable $test, bool $defined = true): void
+    {
+        $item = $this->batchItem();
+        self::rows('UPDATE varer SET beholdning = 9 WHERE id = $1', [$item['id']]);
+        $batch = [];
+        foreach ([1 => 5, 2 => 4] as $lager => $qty) {
+            $batch[$lager] = (int)self::one(
+                'INSERT INTO batch_kob (linje_id, vare_id, ordre_id, kobsdate, antal, rest, pris, lager, variant_id) VALUES (0, $1, 0, $2, $3, $3, 100, $4, 0) RETURNING id',
+                [$item['id'], date('Y-m-d', strtotime($lager === 1 ? '-2 days' : '-1 day')), $qty, $lager]
+            )['id'];
+            self::rows('INSERT INTO lagerstatus (vare_id, variant_id, beholdning, lager) VALUES ($1, 0, $2, $3)', [$item['id'], $qty, $lager]);
+            if ($defined) {
+                self::rows("INSERT INTO grupper (beskrivelse, kodenr, art, box1, fiscal_year) VALUES ($1, $2, 'LG', '', $3)", ["Lager $lager (SST-1004 test)", $lager, self::$regnaar]);
+            }
+        }
+        try {
+            $test($item, $batch[1], $batch[2]);
+        } finally {
+            self::rows("DELETE FROM grupper WHERE art = 'LG' AND beskrivelse LIKE '% (SST-1004 test)'");
+        }
+    }
+
+    /**
+     * Gives the item variants: the stock and batch in warehouse 1 become variant A, those in warehouse 2
+     * variant B, or A as well when $sameVariant. Returns the variant ids by warehouse.
+     *
+     * @return array<int,int>
+     */
+    private static function variantsByWarehouse(array $item, bool $sameVariant): array
+    {
+        $variant = [];
+        foreach ([1 => 5, 2 => 4] as $lager => $qty) {
+            if ($lager === 2 && $sameVariant) {
+                $variant[2] = $variant[1];
+                self::rows('UPDATE variant_varer SET variant_beholdning = 9 WHERE id = $1', [$variant[1]]);
+            } else {
+                $variant[$lager] = (int)self::one(
+                    'INSERT INTO variant_varer (vare_id, variant_type, variant_beholdning, variant_stregkode, lager) VALUES ($1, 0, $2, $3, 0) RETURNING id',
+                    [$item['id'], $qty, "SST1004-{$item['id']}-$lager"]
+                )['id'];
+            }
+            foreach (['batch_kob', 'lagerstatus'] as $table) {
+                self::rows("UPDATE $table SET variant_id = $1 WHERE vare_id = $2 AND lager = $3", [$variant[$lager], $item['id'], $lager]);
+            }
+        }
+        return $variant;
+    }
+
+    private static function variantStockIn(array $item, int $variant, int $lager): ?float
+    {
+        $r = self::one('SELECT sum(beholdning) AS b FROM lagerstatus WHERE vare_id = $1 AND variant_id = $2 AND lager = $3', [$item['id'], $variant, $lager]);
+        return $r['b'] === null ? null : (float)$r['b'];
+    }
+
+    /** A sale of $qty on warehouse 1, with $reserve as batch id => quantity picked in the batch window. */
+    private function saleOnWarehouseOne(array $item, float $qty, array $reserve, int $variant = 0): int
+    {
+        $sale = self::$fx->order(self::$fx->debtor(), [['item' => $item, 'antal' => $qty]]);
+        $line = self::lineId($sale['id']);
+        self::rows('UPDATE ordrelinjer SET lager = 1, variant_id = $1 WHERE id = $2', [$variant, $line]);
+        foreach ($reserve as $batchId => $antal) {
+            # as debitor/batch.php saves it: the warehouse is the user's department's, 0 when it has none
+            self::rows('INSERT INTO reservation (linje_id, vare_id, batch_kob_id, antal, lager) VALUES ($1, $2, $3, $4, 0)', [$line, $item['id'], $batchId, $antal]);
+        }
+        $this->deliver($sale['id'], $qty);
+        return $sale['id'];
+    }
+
+    /** A credit note of $qty on warehouse 1 against the sale's line (Kreditér). */
+    private function creditOnWarehouseOne(array $item, int $saleId, float $qty, int $variant = 0): void
+    {
+        $note = self::$fx->order(self::$fx->debtor(), [['item' => $item, 'antal' => -$qty]], ['art' => 'DK']);
+        self::rows('UPDATE ordrelinjer SET kred_linje_id = $1, lager = 1, variant_id = $2 WHERE ordre_id = $3', [self::lineId($saleId), $variant, $note['id']]);
+        $this->deliver($note['id'], -$qty);
+    }
+
+    private static function stockIn(array $item, int $lager): float
+    {
+        return (float)self::one('SELECT COALESCE(sum(beholdning), 0) AS b FROM lagerstatus WHERE vare_id = $1 AND lager = $2', [$item['id'], $lager])['b'];
+    }
+
+    public function test_a_delivery_from_a_batch_in_another_warehouse_takes_the_stock_off_that_warehouse(): void
+    {
+        $this->inTwoWarehouses(function (array $item, int $one, int $two): void {
+            $this->saleOnWarehouseOne($item, 3, [$two => 3]);
+
+            $this->assertEqualsWithDelta(5.0, self::rest($one), 0.001);
+            $this->assertEqualsWithDelta(1.0, self::rest($two), 0.001, 'the batch in warehouse 2 was sold from');
+            $this->assertEqualsWithDelta(5.0, self::stockIn($item, 1), 0.001, 'warehouse 1 still has its 5');
+            $this->assertEqualsWithDelta(1.0, self::stockIn($item, 2), 0.001, 'warehouse 2 follows its batch');
+            $this->assertStockAgrees($item, 6.0);
+        });
+    }
+
+    public function test_a_delivery_from_batches_in_both_warehouses_takes_each_part_off_its_own_warehouse(): void
+    {
+        $this->inTwoWarehouses(function (array $item, int $one, int $two): void {
+            $this->saleOnWarehouseOne($item, 4, [$one => 1, $two => 3]);
+
+            $this->assertEqualsWithDelta(4.0, self::stockIn($item, 1), 0.001);
+            $this->assertEqualsWithDelta(1.0, self::stockIn($item, 2), 0.001);
+            $this->assertEqualsWithDelta(4.0, self::rest($one), 0.001);
+            $this->assertEqualsWithDelta(1.0, self::rest($two), 0.001);
+            $this->assertStockAgrees($item, 5.0);
+        });
+    }
+
+    public function test_a_delivery_from_a_batch_in_the_lines_own_warehouse_is_as_after_sst_960(): void
+    {
+        $this->inTwoWarehouses(function (array $item, int $one, int $two): void {
+            $this->saleOnWarehouseOne($item, 3, [$one => 3]);
+
+            $this->assertEqualsWithDelta(2.0, self::stockIn($item, 1), 0.001);
+            $this->assertEqualsWithDelta(4.0, self::stockIn($item, 2), 0.001, 'warehouse 2 is not touched');
+            $this->assertEqualsWithDelta(2.0, self::rest($one), 0.001);
+            $this->assertStockAgrees($item, 6.0);
+        });
+    }
+
+    /** No batch picked: batch() reserves from every warehouse when the user's department has none. */
+    public function test_an_automatic_reservation_in_another_warehouse_takes_the_stock_off_that_warehouse(): void
+    {
+        $this->inTwoWarehouses(function (array $item, int $one, int $two): void {
+            self::rows('UPDATE batch_kob SET rest = 0 WHERE id = $1', [$one]);
+            self::rows('UPDATE lagerstatus SET beholdning = 0 WHERE vare_id = $1 AND lager = 1', [$item['id']]);
+            self::rows('UPDATE varer SET beholdning = 4 WHERE id = $1', [$item['id']]);
+
+            $this->saleOnWarehouseOne($item, 3, []);
+
+            $this->assertEqualsWithDelta(1.0, self::rest($two), 0.001, 'batch() picked the batch in warehouse 2');
+            $this->assertEqualsWithDelta(0.0, self::stockIn($item, 1), 0.001, 'warehouse 1 does not go negative');
+            $this->assertEqualsWithDelta(1.0, self::stockIn($item, 2), 0.001);
+            $this->assertStockAgrees($item, 1.0);
+        });
+    }
+
+    /** A batch in a warehouse that was taken out of use: the stock stays on the line's warehouse, as SST-883 posts it. */
+    public function test_a_delivery_from_a_batch_in_a_removed_warehouse_leaves_the_stock_on_the_lines_warehouse(): void
+    {
+        $this->inTwoWarehouses(function (array $item, int $one, int $two): void {
+            self::rows('UPDATE batch_kob SET lager = 7 WHERE id = $1', [$two]);
+            self::rows('UPDATE lagerstatus SET lager = 7 WHERE vare_id = $1 AND lager = 2', [$item['id']]);
+
+            $this->saleOnWarehouseOne($item, 3, [$two => 3]);
+
+            $this->assertEqualsWithDelta(2.0, self::stockIn($item, 1), 0.001);
+            $this->assertEqualsWithDelta(4.0, self::stockIn($item, 7), 0.001, 'nothing is posted to warehouse 7');
+            $this->assertEqualsWithDelta(1.0, self::rest($two), 0.001);
+        });
+    }
+
+    public function test_a_credit_note_against_a_sale_from_a_batch_in_another_warehouse_puts_the_stock_back_there(): void
+    {
+        $this->inTwoWarehouses(function (array $item, int $one, int $two): void {
+            $sale = $this->saleOnWarehouseOne($item, 3, [$two => 3]);
+
+            $this->creditOnWarehouseOne($item, $sale, 3);
+
+            $this->assertEqualsWithDelta(5.0, self::rest($one), 0.001);
+            $this->assertEqualsWithDelta(4.0, self::rest($two), 0.001, 'the batch in warehouse 2 takes the three back');
+            $this->assertEqualsWithDelta(5.0, self::stockIn($item, 1), 0.001);
+            $this->assertEqualsWithDelta(4.0, self::stockIn($item, 2), 0.001, 'warehouse 2 follows its batch');
+            $this->assertStockAgrees($item, 9.0);
+        });
+    }
+
+    public function test_a_partial_credit_note_against_a_sale_from_a_batch_in_another_warehouse_puts_the_part_back_there(): void
+    {
+        $this->inTwoWarehouses(function (array $item, int $one, int $two): void {
+            $sale = $this->saleOnWarehouseOne($item, 3, [$two => 3]);
+
+            $this->creditOnWarehouseOne($item, $sale, 1);
+
+            $this->assertEqualsWithDelta(2.0, self::rest($two), 0.001);
+            $this->assertEqualsWithDelta(5.0, self::stockIn($item, 1), 0.001);
+            $this->assertEqualsWithDelta(2.0, self::stockIn($item, 2), 0.001);
+            $this->assertStockAgrees($item, 7.0);
+        });
+    }
+
+    /** No art='LG' rows: the stock stays on the line's warehouse, as before SST-1004. */
+    public function test_an_account_without_warehouses_keeps_the_stock_on_the_lines_warehouse(): void
+    {
+        $this->inTwoWarehouses(function (array $item, int $one, int $two): void {
+            $this->assertNull(self::one("SELECT id FROM grupper WHERE art = 'LG' LIMIT 1"), 'the template has no warehouses');
+
+            $this->saleOnWarehouseOne($item, 3, [$two => 3]);
+
+            $this->assertEqualsWithDelta(1.0, self::rest($two), 0.001);
+            $this->assertEqualsWithDelta(2.0, self::stockIn($item, 1), 0.001);
+            $this->assertEqualsWithDelta(4.0, self::stockIn($item, 2), 0.001);
+        }, false);
+    }
+
+    /**
+     * Variant A sold on warehouse 1 from variant B's batch in warehouse 2 (the batch window and batch() do
+     * not filter on the variant): nothing moves, so A is not posted to a warehouse it was never in.
+     */
+    public function test_a_delivery_from_another_variants_batch_moves_nothing(): void
+    {
+        foreach (['automatic' => false, 'picked' => true] as $how => $picked) {
+            $this->inTwoWarehouses(function (array $item, int $one, int $two) use ($how, $picked): void {
+                $variant = self::variantsByWarehouse($item, false);
+                self::rows('UPDATE batch_kob SET kobsdate = now() WHERE id = $1', [$one]); # batch() takes the oldest: B's
+
+                $this->saleOnWarehouseOne($item, 3, $picked ? [$two => 3] : [], $variant[1]);
+
+                $this->assertEqualsWithDelta(1.0, self::rest($two), 0.001, "$how: B's batch was sold from");
+                $this->assertEqualsWithDelta(2.0, self::variantStockIn($item, $variant[1], 1), 0.001, "$how: A in warehouse 1");
+                $this->assertNull(self::variantStockIn($item, $variant[1], 2), "$how: no A in warehouse 2");
+                $this->assertEqualsWithDelta(4.0, self::variantStockIn($item, $variant[2], 2), 0.001, "$how: B in warehouse 2");
+            });
+        }
+    }
+
+    public function test_a_variant_sold_and_credited_from_its_batch_in_another_warehouse_follows_the_batch(): void
+    {
+        $this->inTwoWarehouses(function (array $item, int $one, int $two): void {
+            $variant = self::variantsByWarehouse($item, true);
+            $sale = $this->saleOnWarehouseOne($item, 3, [$two => 3], $variant[1]);
+
+            $this->assertEqualsWithDelta(5.0, self::variantStockIn($item, $variant[1], 1), 0.001);
+            $this->assertEqualsWithDelta(1.0, self::variantStockIn($item, $variant[1], 2), 0.001);
+
+            $this->creditOnWarehouseOne($item, $sale, 1, $variant[1]);
+
+            $this->assertEqualsWithDelta(5.0, self::variantStockIn($item, $variant[1], 1), 0.001);
+            $this->assertEqualsWithDelta(2.0, self::variantStockIn($item, $variant[1], 2), 0.001);
+            $this->assertEqualsWithDelta(2.0, self::rest($two), 0.001);
+            $this->assertEqualsWithDelta(7.0, (float)self::one('SELECT variant_beholdning FROM variant_varer WHERE id = $1', [$variant[1]])['variant_beholdning'], 0.001);
+            $this->assertStockAgrees($item, 7.0);
+        });
     }
 }
