@@ -12,6 +12,8 @@
 //    ones an earlier receipt had put on its own lot.
 // 3. A reservation that points at a lot that was really received (not a placeholder with antal NULL) made
 //    the next receipt overwrite that lot's quantity, rest, batch number and expiry date.
+// 4. Which lot the receipt took over and which reservations it ended depended on the order of the line's
+//    reservation rows: a pending reservation could be deleted, or a delivered sale counted by two receipts.
 //
 // The pages run for real (support/run_modtag_page.php); reservation rows are written directly, as the
 // batch window's "Varer på vej" would write them (the ticket's own fixture does the same).
@@ -20,6 +22,7 @@
 //
 // History:
 // 20261218 CL/MMR SST-1084 Created.
+// 20261219 CL/MMR SST-1084 A pending reservation on the received lot is moved, not deleted, and a delivered sale is counted by one receipt only (Codex r1).
 
 require_once __DIR__ . '/../support/CharacterizationTestCase.php';
 
@@ -204,5 +207,69 @@ final class BatchReceiptLotTest extends CharacterizationTestCase
         $this->assertEqualsWithDelta(1, (float)$lots[0]['rest'], 0.001);
         $this->assertSame('LOT-A', $lots[0]['batch_no']);
         $this->assertSame([], self::rows('SELECT * FROM reservation WHERE vare_id = $1', [$item['id']]));
+    }
+
+    /** A received LOT-A of three, all sold (rest 0), and a sale of one delivered against the purchase line and invoiced onto LOT-A. */
+    private function receivedLotWithDeliveredSale(array $item, array $po): array
+    {
+        $this->receive($po, 3, 'LOT-A', '2027-06-30');
+        $lotA = self::lots($po)['LOT-A'];
+        self::rows("UPDATE batch_kob SET rest = 0 WHERE id = $1", [$lotA['id']]);
+        self::rows(
+            'INSERT INTO reservation (linje_id, batch_kob_id, batch_salg_id, vare_id, antal, lager) VALUES ($1, $2, 2, $3, 1, 1)',
+            [$po['line'], $lotA['id'], $item['id']]
+        );
+        return $lotA;
+    }
+
+    public function test_a_pending_reservation_that_points_at_the_received_lot_is_moved_not_deleted(): void
+    {
+        $item = $this->batchItem();
+        $po = $this->purchase($item, 5);
+        $lotA = $this->receivedLotWithDeliveredSale($item, $po);
+        // A second sale, reserved before the first was invoiced: batch_salg() wrote LOT-A on its row too.
+        $saleLine = 987655;
+        self::rows(
+            'INSERT INTO reservation (linje_id, batch_kob_id, batch_salg_id, vare_id, antal, lager) VALUES ($1, $2, $3, $4, 1, 1)',
+            [$po['line'], $lotA['id'], -$saleLine, $item['id']]
+        );
+        $this->receive($po, 2, 'LOT-B');
+
+        $lots = self::lots($po);
+        $this->assertSame(['LOT-A', 'LOT-B'], array_keys($lots));
+        $this->assertEqualsWithDelta(3, (float)$lots['LOT-A']['antal'], 0.001, 'LOT-A kept');
+        $this->assertEqualsWithDelta(1, (float)$lots['LOT-B']['rest'], 0.001, 'the delivered sale counted once');
+        $this->assertSame(
+            [['linje_id' => (string)$saleLine, 'batch_kob_id' => $lots['LOT-B']['id'], 'batch_salg_id' => '0']],
+            self::rows('SELECT linje_id, batch_kob_id, batch_salg_id FROM reservation WHERE vare_id = $1', [$item['id']]),
+            'the pending reservation moved onto LOT-B; the delivered one ended'
+        );
+    }
+
+    public function test_a_delivered_sale_is_counted_by_one_receipt_only_whatever_order_the_reservations_come_in(): void
+    {
+        $item = $this->batchItem();
+        $po = $this->purchase($item, 6);
+        $this->receivedLotWithDeliveredSale($item, $po);
+        // A second sale reserved after the first was invoiced: its row has no lot yet, and it comes last.
+        $saleLine = 987656;
+        self::rows(
+            'INSERT INTO reservation (linje_id, batch_kob_id, batch_salg_id, vare_id, antal, lager) VALUES ($1, NULL, $2, $3, 1, 1)',
+            [$po['line'], -$saleLine, $item['id']]
+        );
+        $this->receive($po, 2, 'LOT-B');
+        $this->receive($po, 1, 'LOT-C');
+
+        $lots = self::lots($po);
+        $this->assertSame(['LOT-A', 'LOT-B', 'LOT-C'], array_keys($lots));
+        $this->assertEqualsWithDelta(3, (float)$lots['LOT-A']['antal'], 0.001);
+        $this->assertEqualsWithDelta(0, (float)$lots['LOT-A']['rest'], 0.001);
+        $this->assertEqualsWithDelta(1, (float)$lots['LOT-B']['rest'], 0.001, 'LOT-B counts the delivered sale');
+        $this->assertEqualsWithDelta(1, (float)$lots['LOT-C']['rest'], 0.001, 'LOT-C does not count it again');
+        $this->assertSame(
+            [['linje_id' => (string)$saleLine, 'batch_kob_id' => $lots['LOT-B']['id'], 'batch_salg_id' => '0']],
+            self::rows('SELECT linje_id, batch_kob_id, batch_salg_id FROM reservation WHERE vare_id = $1', [$item['id']]),
+            'no reservation left on the purchase line; the pending one is on LOT-B'
+        );
     }
 }
