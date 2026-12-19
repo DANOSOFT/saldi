@@ -1,5 +1,5 @@
 <?php
-// --- includes/bilag.php --- ver 5.1.1 --- 2026-12-11 ---
+// --- includes/bilag.php --- ver 5.1.1 --- 2026-12-19 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -52,6 +52,7 @@
 //                 Indsæt removes only the inserted file's own .desc (bilagPoolOwnDesc()), not another .desc whose name starts the same way.
 // 20261210 CL/MMR SST-1080 vis_bilag keeps the voucher's own name for the copy in temp (also with ", $ or `), now that external FTP is fetched without a shell (SST-1052); the name in the frame's address is URL-encoded.
 // 20261211 CL/MMR SST-1080 A pool request for another kilde than the cash journal is refused (bilagPoolRefused(), 403) before anything changes; the pool's cash-journal key no longer reaches orders or Historik.
+// 20261219 CL/MMR SST-1086 Gennemse shows a message when Ret filnavn is refused because the name or its .desc is taken, or when a .desc could not follow its file (bilagPoolMoveErrors()).
 @session_start();
 $s_id=session_id();
 $css="../css/standard.css";
@@ -527,6 +528,9 @@ function gennemse($kilde_id,$kilde,$bilag_id,$bilag,$fokus,$filnavn,$puljefil,$n
 	if ($puljefil) {
 		list($puljefil, $corrected) = bilagPoolPrepare($poolDir, $puljefil, $exec_path);
 		bilagPoolTempCopy($poolDir, "../temp/$db/pulje", $puljefil);
+		// A rename that was refused or could not take its .desc along is told, not silent (SST-1086).
+		$moveErrors = bilagPoolMoveErrors();
+		if ($moveErrors) print "<BODY onLoad=\"javascript:alert(" . htmlspecialchars((string) json_encode(implode("\n", $moveErrors), JSON_INVALID_UTF8_SUBSTITUTE), ENT_QUOTES) . ")\">\n";
 		$tmp="../../../".$nfs_mappe."/$db/pulje/$puljefil";
 	} else {
 		$ccalert= __line__." ".findtekst(1416, $sprog_id);

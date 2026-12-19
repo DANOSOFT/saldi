@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- includes/bilagFileFunc.php --- ver 5.1.1 --- 2026-12-11 ---
+// --- includes/bilagFileFunc.php --- ver 5.1.1 --- 2026-12-19 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -38,6 +38,8 @@
 //                 bilagPoolTempCopy() also removes links in temp/<db>/pulje, dangling ones included, as rm * did.
 //                 bilagPoolTempCopy() clears every entry there, hidden names included, and copies only when the copy's own name is then free (no link, folder or file left) and the folder is not a link.
 //                 A temp folder that cannot be written is left as it is and gets no copy (no unlink warning).
+// 20261219 CL/MMR SST-1086 Every pool rename (Ret filnavn, the space rule, æøå ( ) ?, a name without extension) goes through bilagPoolMove(): it never replaces another entry, refuses a new base name whose .desc exists, and takes the file's own .desc along.
+//                 A .desc that another file shares stays; a .desc that cannot be moved moves the file back, and a file that cannot be moved back is reported (bilagPoolMoveErrors()), nothing is deleted.
 
 /**
  * A voucher file name as a folder holds it: a bare name, never a path.
@@ -208,7 +210,8 @@ function bilagPermissionKey(array $get, array $post) {
 
 /**
  * Ret filnavn: renames a pool file to the typed name. The new name keeps a-z, 0-9, _, - and . (æ/ø/å are spelled
- * ae/oe/aa, anything else becomes _) and the file's own extension.
+ * ae/oe/aa, anything else becomes _) and the file's own extension. The rename goes through bilagPoolMove(); a name
+ * that is taken leaves the file as it is and adds a message to bilagPoolMoveErrors() (SST-1086).
  *
  * @param string $poolDir The pool folder, e.g. "../documents/<db>/pulje".
  * @param mixed $name The pool file's name.
@@ -236,8 +239,87 @@ function bilagPoolRename($poolDir, $name, $newFileName) {
 	if (strtolower($ext) != strtolower($newExt)) $newName .= ".$ext";
 	$newName = trim($newName, ' ._');
 	if (bilagFileName($newName) === '' || $newName === $name) return $name;
-	if (bilagPoolDescTaken($poolDir, $name, $newName)) return $name;
-	return rename("$poolDir/$name", "$poolDir/$newName") ? $newName : $name;
+	$reported = count(bilagPoolMoveErrors());
+	if (bilagPoolMove($poolDir, $name, $newName)) return $newName;
+	if (count(bilagPoolMoveErrors()) === $reported) {
+		bilagPoolMoveErrors("$name er ikke omdøbt til $newName: navnet eller dets .desc findes allerede i puljen.");
+	}
+	return $name;
+}
+
+/**
+ * Renames a pool file without ever replacing another entry, and takes the file's own .desc along (SST-1086).
+ *
+ * Nothing moves when the new name is taken (file, folder or link, dangling too), or when the base name changes and a
+ * .desc with the new base name exists, also when the file has no .desc of its own. The .desc moves only when it is the
+ * file's alone (bilagPoolOwnDesc()); a .desc that another file with the same base name shares stays where it is. When the
+ * .desc cannot be moved the file is moved back; when that fails as well, the state is reported through
+ * bilagPoolMoveErrors() and nothing is deleted.
+ *
+ * @param string $poolDir The pool folder, e.g. "../documents/<db>/pulje".
+ * @param string $name The file's present name.
+ * @param string $newName The name it gets.
+ * @return bool True when the file (and its own .desc) now has the new name.
+ */
+function bilagPoolMove($poolDir, $name, $newName) {
+	if (bilagFileInFolder($poolDir, $name) === '' || bilagFileName($newName) === '' || $newName === $name) return false;
+	if (substr($newName, -5) === '.desc' || bilagPoolEntryExists("$poolDir/$newName")) return false;
+	$base = pathinfo($name, PATHINFO_FILENAME);
+	$newBase = pathinfo($newName, PATHINFO_FILENAME);
+	$desc = '';
+	if ($base !== $newBase) {
+		if (bilagPoolEntryExists("$poolDir/$newBase.desc")) return false;
+		$desc = bilagPoolOwnDesc($poolDir, $name);
+	}
+	if (!bilagPoolMoveEntry("$poolDir/$name", "$poolDir/$newName")) return false;
+	if ($desc === '' || bilagPoolMoveEntry($desc, "$poolDir/$newBase.desc")) return true;
+	if (!bilagPoolMoveEntry("$poolDir/$newName", "$poolDir/$name")) {
+		bilagPoolMoveErrors("$name er omdøbt til $newName, men $base.desc kunne ikke flyttes med, og filen kunne ikke få sit gamle navn igen. Intet er slettet.");
+	}
+	return false;
+}
+
+/**
+ * Moves one folder entry to a name that is free, without ever replacing what has that name: a hard link and then the
+ * old name removed (link() fails when the name is taken), or, where the file system has no hard links, a rename after
+ * checking that the name is free.
+ *
+ * @param string $from The entry's path.
+ * @param string $to The new path.
+ * @return bool True when the entry now has the new name only.
+ */
+function bilagPoolMoveEntry($from, $to) {
+	if (bilagPoolEntryExists($to) || is_link($from) || !is_file($from)) return false;
+	// A name taken in the meantime is an expected outcome, answered by the return value, not a PHP warning.
+	set_error_handler(function () {
+		return true;
+	});
+	try {
+		if (link($from, $to)) {
+			if (unlink($from)) return true;
+			unlink($to);
+			return false;
+		}
+		clearstatcache();
+		if (bilagPoolEntryExists($to)) return false;
+		return rename($from, $to);
+	} finally {
+		restore_error_handler();
+	}
+}
+
+/**
+ * The messages of pool renames that could not be done as asked, for the page to show (SST-1086).
+ *
+ * @param string|null $add A message to add, or null to only read.
+ * @param bool $clear True to empty the list first (a test runs several page calls in one process).
+ * @return string[] The messages so far in this request.
+ */
+function bilagPoolMoveErrors($add = null, $clear = false) {
+	static $errors = array();
+	if ($clear) $errors = array();
+	if ($add !== null) $errors[] = (string) $add;
+	return $errors;
 }
 
 /**
@@ -310,7 +392,7 @@ function bilagPoolOwnDesc($poolDir, $name) {
 
 /**
  * The pool list's space rule, before the page is drawn: every file whose name has a space (not first) gets _ instead,
- * as the list did with mv. Like mv, a file that already has the new name is replaced.
+ * as the list did with mv, through bilagPoolMove(): a file that already has the new name is never replaced (SST-1086).
  *
  * @param string $poolDir The pool folder, e.g. "../documents/<db>/pulje".
  * @return array<string, string> Old name => new name, for the files that were renamed.
@@ -323,7 +405,7 @@ function bilagPoolRenameSpaces($poolDir) {
 	foreach ($files as $file) {
 		if (substr($file, -5) === '.desc' || !strpos($file, ' ') || bilagFileInFolder($poolDir, $file) === '') continue;
 		$newFile = str_replace(' ', '_', $file);
-		if (!bilagPoolDescTaken($poolDir, $file, $newFile) && rename("$poolDir/$file", "$poolDir/$newFile")) $renamed[$file] = $newFile;
+		if (bilagPoolMove($poolDir, $file, $newFile)) $renamed[$file] = $newFile;
 	}
 	return $renamed;
 }
@@ -353,8 +435,8 @@ function bilagPoolSelect($poolDir, $requested) {
 
 /**
  * The shown pool file made viewable, as the page did before (same steps and the same test of success): æ ø å Æ Ø Å are
- * spelled ae oe aa AE OE AA and ( ) ? become _ (rename, which like mv replaces a file with that name), a name without an
- * extension gets .pdf, and an image (bmp, jpg, jpeg, png, tif, tiff) is shrunk with mogrify when over 500 kB and
+ * spelled ae oe aa AE OE AA and ( ) ? become _ and a name without an extension gets .pdf (bilagPoolMove(): never over
+ * another entry, the own .desc along; SST-1086), and an image (bmp, jpg, jpeg, png, tif, tiff) is shrunk with mogrify when over 500 kB and
  * converted with convert; the pdf replaces the image when it exists and is over 10 bytes, otherwise it is removed.
  * The tools get an argument list (bilagRunProgram()), never a command line. A step that would give the file the base
  * name of a .desc already there is left out (bilagPoolDescTaken()). An image whose pdf name is already taken is not
@@ -372,10 +454,10 @@ function bilagPoolPrepare($poolDir, $name, $execPath) {
 	foreach (array('æ' => 'ae', 'ø' => 'oe', 'å' => 'aa', 'Æ' => 'AE', 'Ø' => 'OE', 'Å' => 'AA', '(' => '_', ')' => '_', '?' => '_') as $from => $to) {
 		if (strpos($name, $from) === false) continue;
 		$newName = str_replace($from, $to, $name);
-		if (!bilagPoolDescTaken($poolDir, $name, $newName) && rename("$poolDir/$name", "$poolDir/$newName")) $name = $newName;
+		if (bilagPoolMove($poolDir, $name, $newName)) $name = $newName;
 	}
 	if (!$ext) {
-		if (rename("$poolDir/$name", "$poolDir/$name.pdf")) $name .= '.pdf';
+		if (bilagPoolMove($poolDir, $name, "$name.pdf")) $name .= '.pdf';
 	}
 	$newName = str_replace($ext, 'pdf', $name);
 	if (strtolower($ext) != 'pdf' && in_array(strtolower($ext), array('bmp', 'jpg', 'jpeg', 'png', 'tif', 'tiff')) && !bilagPoolEntryExists("$poolDir/$newName") && !bilagPoolDescTaken($poolDir, $name, $newName)) {

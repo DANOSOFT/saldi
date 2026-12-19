@@ -18,13 +18,46 @@ namespace BilagFileHandlingFixture {
 		public static string $box6 = 'on';
 		/** @var array<int, string[]> The command lists handed to ncftpRun(); no FTP server is contacted. */
 		public static array $ftp = array();
+		/** SST-1086: link() and rename() to a path matching this pattern fail (the copies of bilagPoolMove() loaded here). */
+		public static ?string $refuseMove = null;
+	}
+
+	function link($from, $to)
+	{
+		if (State::$refuseMove !== null && preg_match(State::$refuseMove, (string) $to)) return false;
+		return \link($from, $to);
+	}
+	function rename($from, $to)
+	{
+		if (State::$refuseMove !== null && preg_match(State::$refuseMove, (string) $to)) return false;
+		return \rename($from, $to);
 	}
 
 	// Shell calls are recorded, never run.
-	function system($command, &$code = null) { State::$shell[] = (string) $command; $code = 0; return ''; }
-	function exec($command, &$output = null, &$code = null) { State::$shell[] = (string) $command; $output = array(); $code = 0; return ''; }
-	function shell_exec($command) { State::$shell[] = (string) $command; return ''; }
-	function passthru($command, &$code = null) { State::$shell[] = (string) $command; $code = 0; return null; }
+	function system($command, &$code = null)
+	{
+		State::$shell[] = (string) $command;
+		$code = 0;
+		return '';
+	}
+	function exec($command, &$output = null, &$code = null)
+	{
+		State::$shell[] = (string) $command;
+		$output = array();
+		$code = 0;
+		return '';
+	}
+	function shell_exec($command)
+	{
+		State::$shell[] = (string) $command;
+		return '';
+	}
+	function passthru($command, &$code = null)
+	{
+		State::$shell[] = (string) $command;
+		$code = 0;
+		return null;
+	}
 	// Image tools are recorded, never run.
 	// External FTP: the commands are recorded and the file a «get» asks for is written into the work folder.
 	function ncftpRun($host, $user, $pass, $commands, $workDir, $logFile, $appendLog = false)
@@ -54,7 +87,11 @@ namespace BilagFileHandlingFixture {
 		}
 		return array('bilag' => 0, 'transdate' => '2026-12-04', 'beskrivelse' => '', 'd_type' => 'F', 'debet' => 0, 'k_type' => 'F', 'kredit' => 0, 'faktura' => '', 'amount' => 0, 'kladde_id' => 9);
 	}
-	function db_modify($sql, $where) { State::$writes[] = (string) $sql; return true; }
+	function db_modify($sql, $where)
+	{
+		State::$writes[] = (string) $sql;
+		return true;
+	}
 	function db_escape_string($value) { return str_replace("'", "''", (string) $value); }
 	function findtekst($key, $language) { return 'tekst ' . $key; }
 	function dkdato($date) { return (string) $date; }
@@ -132,6 +169,8 @@ namespace {
 	 *                 The temp copy also clears hidden names and is not written when its name cannot be cleared or the folder is a link (SST-1080).
 	 *                 A read-only temp folder: no copy, nothing changed, no PHP warning (checked with a scoped handler, no @) (SST-1080).
 	 * 20261214 CL/MMR The read-only temp folder part runs only where chmod 0555 makes the folder unwritable; root in the CI container still writes there (SST-1080).
+ * 20261219 CL/MMR No pool rename replaces another file, and a file's own .desc goes along; Ret filnavn onto another .pdf moves its .desc too (SST-1086).
+ *                 The one-line stubs with several statements are split, one statement per line (php-statements guardrail from master).
 	 */
 	final class bilagFileHandling extends TestCase
 	{
@@ -150,6 +189,10 @@ namespace {
 		{
 			if (!self::$loaded) {
 				\BilagFileHandlingFixture\load(__DIR__ . '/../../includes/bilag.php', array('upload', 'upload_bilag', 'vis_bilag', 'gennemse'));
+				// SST-1086: copies of the move helpers whose link()/rename() can be made to fail (State::$refuseMove).
+				if (is_file(__DIR__ . '/../../includes/bilagFileFunc.php')) {
+					\BilagFileHandlingFixture\load(__DIR__ . '/../../includes/bilagFileFunc.php', array('bilagPoolMove', 'bilagPoolMoveEntry'));
+				}
 				self::$loaded = true;
 			}
 		}
@@ -158,6 +201,8 @@ namespace {
 		{
 			State::$shell = State::$writes = State::$ftp = array();
 			State::$box6 = 'on';
+			State::$refuseMove = null;
+			if (function_exists('bilagPoolMoveErrors')) bilagPoolMoveErrors(null, true);
 			$this->root = sys_get_temp_dir() . '/bilagFileHandling_' . bin2hex(random_bytes(4));
 			foreach (array('includes', 'documents/' . self::DB . '/pulje', 'documents/naboregnskab/pulje', 'temp/' . self::DB, 'outside') as $dir) {
 				mkdir($this->root . '/' . $dir, 0777, true);
@@ -912,7 +957,7 @@ namespace {
 		{
 			return array(
 				'Slet: the form names a.pdf, the address b.pdf' => array(array('unlink' => 'Slet', 'puljefil' => 'a.pdf'), array('b.desc', 'b.pdf')),
-				'Ret filnavn: the form names a.pdf, the address b.pdf' => array(array('rename' => 'Ret filnavn', 'puljefil' => 'a.pdf', 'newFileName' => 'c'), array('a.desc', 'b.desc', 'b.pdf', 'c.pdf')),
+				'Ret filnavn: the form names a.pdf, the address b.pdf' => array(array('rename' => 'Ret filnavn', 'puljefil' => 'a.pdf', 'newFileName' => 'c'), array('b.desc', 'b.pdf', 'c.desc', 'c.pdf')),
 				'Slet without a posted name' => array(array('unlink' => 'Slet'), array('a.desc', 'a.pdf', 'b.desc', 'b.pdf')),
 				'Ret filnavn without a posted name' => array(array('rename' => 'Ret filnavn', 'newFileName' => 'c'), array('a.desc', 'a.pdf', 'b.desc', 'b.pdf')),
 			);
@@ -936,6 +981,135 @@ namespace {
 			$this->assertSame($expected, array_values(array_diff(scandir($this->pool()), array('.', '..'))));
 			$this->assertSame('%PDF-1.4 b', file_get_contents($this->pool('b.pdf')));
 			$this->assertSame("bilag: 2\n", file_get_contents($this->pool('b.desc')));
+		}
+
+		/** @return string[] The pool's entries, sorted. */
+		private function poolEntries(): array
+		{
+			$entries = array_values(array_diff(scandir($this->pool()), array('.', '..')));
+			sort($entries);
+			return $entries;
+		}
+
+		/** SST-1086: the space rule never replaces a file that already has the new name. */
+		public function testTheSpaceRuleNeverReplacesAnotherFile(): void
+		{
+			file_put_contents($this->pool('a b.pdf'), 'første');
+			file_put_contents($this->pool('a_b.pdf'), 'anden');
+			$this->browse('a_b.pdf');
+			$this->assertSame(array('a b.pdf', 'a_b.pdf'), $this->poolEntries());
+			$this->assertSame('første', file_get_contents($this->pool('a b.pdf')));
+			$this->assertSame('anden', file_get_contents($this->pool('a_b.pdf')));
+			$this->assertNoShell();
+		}
+
+		/** SST-1086: a name without an extension never gets .pdf on top of an existing file. */
+		public function testANameWithoutExtensionNeverReplacesItsPdf(): void
+		{
+			file_put_contents($this->pool('x'), 'første');
+			file_put_contents($this->pool('x.pdf'), 'anden');
+			file_put_contents($this->pool('x.desc'), "bilag: 1\n");
+			$this->browse('x');
+			$this->assertSame(array('x', 'x.desc', 'x.pdf'), $this->poolEntries());
+			$this->assertSame('første', file_get_contents($this->pool('x')));
+			$this->assertSame('anden', file_get_contents($this->pool('x.pdf')));
+		}
+
+		/** SST-1086: Ret filnavn takes the file's own .desc along, and Indsæt then finds and removes it. */
+		public function testRetFilnavnTakesTheOwnDescAlong(): void
+		{
+			file_put_contents($this->pool('faktura_1.pdf'), '%PDF-1.4 faktura');
+			file_put_contents($this->pool('faktura_1.desc'), "bilag: 7\n");
+			$_POST = array('rename' => 'Ret filnavn', 'puljefil' => 'faktura_1.pdf', 'newFileName' => 'andet', 'csrf_token' => 'synthetic-token');
+			$output = $this->browse('faktura_1.pdf');
+			$this->assertSame(array('andet.desc', 'andet.pdf'), $this->poolEntries());
+			$this->assertSame("bilag: 7\n", file_get_contents($this->pool('andet.desc')));
+			$this->assertStringContainsString('name="puljefil" value="andet.pdf"', $output);
+			$this->assertStringNotContainsString('alert(', $output);
+			$_POST = array('indsaet_bilag' => 'Indsæt', 'puljefil' => 'andet.pdf', 'csrf_token' => 'synthetic-token');
+			$this->runPage(function () {
+				\BilagFileHandlingFixture\upload_bilag(9, 'kassekladde', 3, '4', '', '', 'gennemse', 'documents', bilagPostedFields($_POST));
+			});
+			$this->assertSame(array('andet.pdf'), $this->poolEntries());
+		}
+
+		/** @return array<string, array{string[], string, string[]}> */
+		public static function refusedRetFilnavn(): array
+		{
+			return array(
+				'the new name is another file' => array(array('a.pdf', 'b.pdf'), 'b', array('a.pdf', 'b.pdf')),
+				'the new name has a .desc, the file none' => array(array('a.pdf', 'b.desc'), 'b', array('a.pdf', 'b.desc')),
+				'the new name has a .desc, the file its own' => array(array('a.pdf', 'a.desc', 'b.desc'), 'b', array('a.desc', 'a.pdf', 'b.desc')),
+			);
+		}
+
+		/**
+		 * SST-1086: Ret filnavn onto a taken name or onto another file's .desc changes nothing and tells the user.
+		 *
+		 * @param string[] $files In the pool before (content = name).
+		 * @param string[] $expected In the pool after.
+		 */
+		#[DataProvider('refusedRetFilnavn')]
+		public function testRetFilnavnOntoATakenNameChangesNothingAndSaysSo(array $files, string $newName, array $expected): void
+		{
+			foreach ($files as $file) file_put_contents($this->pool($file), $file);
+			$_POST = array('rename' => 'Ret filnavn', 'puljefil' => 'a.pdf', 'newFileName' => $newName, 'csrf_token' => 'synthetic-token');
+			$output = $this->browse('a.pdf');
+			$this->assertSame($expected, $this->poolEntries());
+			foreach ($files as $file) $this->assertSame($file, file_get_contents($this->pool($file)));
+			$this->assertStringContainsString('name="puljefil" value="a.pdf"', $output);
+			$this->assertStringContainsString('alert(&quot;a.pdf er ikke omd\\u00f8bt til b.pdf', $output);
+		}
+
+		/** SST-1086: a .desc that another file with the same base name shares stays under that base name. */
+		public function testASharedDescStaysForTheOtherFile(): void
+		{
+			file_put_contents($this->pool('x.jpg'), 'jpeg');
+			file_put_contents($this->pool('x.pdf'), '%PDF-1.4 x');
+			file_put_contents($this->pool('x.desc'), "bilag: 1\n");
+			$_POST = array('rename' => 'Ret filnavn', 'puljefil' => 'x.pdf', 'newFileName' => 'y', 'csrf_token' => 'synthetic-token');
+			$this->browse('x.pdf');
+			$this->assertSame(array('x.desc', 'x.jpg', 'y.pdf'), $this->poolEntries());
+			$this->assertSame("bilag: 1\n", file_get_contents($this->pool('x.desc')));
+		}
+
+		/** SST-1086: the automatic renames (space, æ) take the file's own .desc along. */
+		public function testTheAutomaticRenamesTakeTheOwnDescAlong(): void
+		{
+			file_put_contents($this->pool('mit bilag.pdf'), '%PDF-1.4 a');
+			file_put_contents($this->pool('mit bilag.desc'), "bilag: 1\n");
+			file_put_contents($this->pool('kvittering_æ.pdf'), '%PDF-1.4 b');
+			file_put_contents($this->pool('kvittering_æ.desc'), "bilag: 2\n");
+			$this->browse('kvittering_æ.pdf');
+			$this->assertSame(array('kvittering_ae.desc', 'kvittering_ae.pdf', 'mit_bilag.desc', 'mit_bilag.pdf'), $this->poolEntries());
+			$this->assertSame("bilag: 1\n", file_get_contents($this->pool('mit_bilag.desc')));
+			$this->assertSame("bilag: 2\n", file_get_contents($this->pool('kvittering_ae.desc')));
+		}
+
+		/**
+		 * SST-1086: when the .desc cannot be moved, the file gets its old name back and nothing is lost; when even that
+		 * fails, a message says so and nothing is deleted. link() and rename() to the named paths fail in the helper's copy.
+		 */
+		public function testADescThatCannotMoveRollsTheFileBack(): void
+		{
+			$this->assertTrue(function_exists('BilagFileHandlingFixture\\bilagPoolMove'), 'includes/bilagFileFunc.php defines bilagPoolMove()');
+			$pool = '../documents/' . self::DB . '/pulje';
+			file_put_contents($this->pool('a.pdf'), '%PDF-1.4 a');
+			file_put_contents($this->pool('a.desc'), "bilag: 1\n");
+			State::$refuseMove = '#/b\\.desc$#';
+			$this->assertFalse(\BilagFileHandlingFixture\bilagPoolMove($pool, 'a.pdf', 'b.pdf'));
+			$this->assertSame(array('a.desc', 'a.pdf'), $this->poolEntries());
+			$this->assertSame(array(), bilagPoolMoveErrors());
+			State::$refuseMove = '#/(b\\.desc|a\\.pdf)$#';
+			$this->assertFalse(\BilagFileHandlingFixture\bilagPoolMove($pool, 'a.pdf', 'b.pdf'));
+			$this->assertSame(array('a.desc', 'b.pdf'), $this->poolEntries());
+			$this->assertSame('%PDF-1.4 a', file_get_contents($this->pool('b.pdf')));
+			$this->assertSame("bilag: 1\n", file_get_contents($this->pool('a.desc')));
+			$this->assertCount(1, bilagPoolMoveErrors());
+			$this->assertStringContainsString('a.pdf er omdøbt til b.pdf, men a.desc kunne ikke flyttes med', bilagPoolMoveErrors()[0]);
+			State::$refuseMove = null;
+			$this->assertTrue(\BilagFileHandlingFixture\bilagPoolMove($pool, 'b.pdf', 'c.pdf'), 'b.pdf has no own .desc (a.desc is a.*), so it moves alone');
+			$this->assertSame(array('a.desc', 'c.pdf'), $this->poolEntries());
 		}
 
 		/** @return array<string, array{array<string, string>}> */
