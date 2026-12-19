@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-//--- includes/ordrefunc.php ---ver 5.1.1 ----2026-12-15 ---
+//--- includes/ordrefunc.php ---ver 5.1.1 ----2026-12-18 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -236,6 +236,9 @@
 //                linjeopdat() does the same when a line's own delivery of an item without batch control is taken back.
 // 20261215 CL/SS SST-821 sidehoved() menu T: Tilbage follows the returside (e.g. Kassespor, popup luk.php) instead of always the order list; order-list and order targets keep the order list.
 //                The returside goes through nav_sanitize_returside() first: finans/ordre.php passes it straight from the request (review).
+// 20261217 CL/MMR SST-1037 batch_salg() and bogfor_indbetaling() escape the project number before it goes into SQL, so P'1 posts.
+//                 Their includes of version.php, genberegn.php and forfaldsdag.php go through __DIR__.
+// 20261218 CL/MMR SST-1037 The stored project numbers are escaped with db_escape_string(..., false), so a LATIN9 ledger keeps their bytes (Saul's review).
 
 include_once(__DIR__ . '/stdFunc/fefo.php'); # fefo_order_clause() - used by batch()
 include_once(__DIR__ . '/stdFunc/warehouse.php'); # warehouseIsDefined() - used when posting stock
@@ -2189,10 +2192,11 @@ function batch_salg($id)
 		$ordre_linje_id = $row['id'];
 		$omvbet = ($row['omvbet'] && $art != 'PO'); # 20261119 a reverse-charge line on an invoice carries no VAT
 		$pris = $row['pris'] - ($row['pris'] * $row['rabat'] / 100);
-		if ($row['procent'] || $row['procent'] == '0')
+		if ($row['procent'] || $row['procent'] == '0') {
 			$pris *= $row['procent'] / 100; #20150817
+		}
 		$linjekostpris = $row['kostpris'] * 1;
-		$projekt = $row['projekt'];
+		$projekt = db_escape_string((string)$row['projekt'], false); # 20261217 Only used in SQL (SST-1037)
 		$bogf_konto = $row['bogf_konto'];
 		$fast_db = $row['fast_db'];
 		$samlevare = $row['samlevare'];
@@ -2210,8 +2214,9 @@ function batch_salg($id)
 			db_modify("update batch_salg set antal=0, fakturadate='$fakturadate' where id='$batch_id[$x]'", __FILE__ . " linje " . __LINE__);
 			$mrabatpris = NULL;
 			$mrabatvare = NULL;
-		} else
+		} else {
 			db_modify("update batch_salg set pris=$pris, fakturadate='$fakturadate' where id='$batch_id[$x]'", __FILE__ . " linje " . __LINE__);
+		}
 		if ($batch_kob_id[$x]) {
 			$query = db_select("select pris, ordre_id from batch_kob where id = '$batch_kob_id[$x]'", __FILE__ . " linje " . __LINE__);
 			if ($row = db_fetch_array($query)) {
@@ -2241,14 +2246,15 @@ function batch_salg($id)
 		$box9 = trim($row2['box9']);
 		$box12 = trim($row2['box12']);
 		$box14 = trim($row2['box14']);
-		if ($box12 && cvrnr_omr(cvrnr_land($cvrnr, $baseCountry), $baseCountry) == "EU")
+		if ($box12 && cvrnr_omr(cvrnr_land($cvrnr, $baseCountry), $baseCountry) == "EU") {
 			$bf_kto = $box12;
-		elseif ($box14 && cvrnr_omr(cvrnr_land($cvrnr, $baseCountry), $baseCountry) == "UD")
+		} elseif ($box14 && cvrnr_omr(cvrnr_land($cvrnr, $baseCountry), $baseCountry) == "UD") {
 			$bf_kto = $box14;
-		elseif ($bogf_konto)
+		} elseif ($bogf_konto) {
 			$bf_kto = $bogf_konto;
-		else
+		} else {
 			$bf_kto = $box4;
+		}
 		if ($bf_kto && !$momsfri) {
 			if (!$regnaar) {
 				$y = date('Y');
@@ -2284,8 +2290,9 @@ function batch_salg($id)
 		($r['box2'] >= '2015') ? $aut_lager = 'on' : $aut_lager = NULL;
 
 		#		if ($bogf_konto) $box4=$bogf_konto;
-		if (!$version)
-			include("../includes/version.php");
+		if (!$version) {
+			include(__DIR__ . '/version.php');
+		}
 		$qtxt = "update ordrelinjer set bogf_konto='$bf_kto',momssats='$varemomssats',vat_account='$vatAccount',projekt='$projekt' where id='$ordre_linje_id'";
 		db_modify($qtxt, __FILE__ . " linje " . __LINE__);
 		if ($fifo && !$box9) {
@@ -2492,8 +2499,8 @@ function batch_kob($id, $art)
 } # endfunc batch_kob
 ###############################################################
 function bogfor_indbetaling($id, $webservice) {
-	include("../includes/genberegn.php");
-	include("../includes/forfaldsdag.php");
+	include(__DIR__ . '/genberegn.php');
+	include(__DIR__ . '/forfaldsdag.php');
 	global $baseCurrency;
 	global $db, $db_skriv_id;
 	global $regnaar;
@@ -2515,9 +2522,10 @@ function bogfor_indbetaling($id, $webservice) {
 		$ordrenr = $r['ordrenr'];
 		$valuta = $r['valuta'];
 		$kred_ord_id = $r['kred_ord_id'];
-		if (!$valuta)
+		if (!$valuta) {
 			$valuta = $baseCurrency;
-		$projekt[0] = $r['projekt'];
+		}
+		$projekt[0] = db_escape_string((string)$r['projekt'], false); # 20261217 Only used in SQL (SST-1037)
 		$betalingsbet = $r['betalingsbet'];
 		$betalingsdage = $r['betalingsdage'] * 1;
 		$betalt = $r['betalt'] * 1;
@@ -2537,18 +2545,20 @@ function bogfor_indbetaling($id, $webservice) {
 		#20161001 ->
 		$r = db_fetch_array(db_select("select id from openpost where konto_id = '$konto_id' and amount='$sum' and udlignet !='1' and id != '$openpost_id'", __FILE__ . " linje " . __LINE__));
 		$udlign_id = $r['id'];
-		if ($openpost_id && $udlign_id)
+		if ($openpost_id && $udlign_id) {
 			db_modify("update openpost set udlignet = '1' where id='$udlign_id' or id='$openpost_id'", __FILE__ . " linje " . __LINE__);
+		}
 		# <- 20161001
 		$r = db_fetch_array(db_select("select gruppe from adresser where id='$konto_id'", __FILE__ . " linje " . __LINE__));
 		$qtxt = "select beskrivelse, box2 from grupper where art = 'DG' and kodenr='" . (int) $r['gruppe'] . "' and fiscal_year = '$regnaar'";
 		$r = db_fetch_array(db_select($qtxt, __FILE__ . " linje " . __LINE__));
 		$kontonr = $r['box2']; # Kontonr aendres fra at vaere leverandoerkontonr til finanskontonr
 		$tekst = "Kontonummer for Debitorgruppe `$r[beskrivelse]` er ikke gyldigt";
-		if (!$kontonr && $webservice)
+		if (!$kontonr && $webservice) {
 			return ($tekst);
-		elseif (!$kontonr)
+		} elseif (!$kontonr) {
 			print "<BODY onLoad=\"javascript:alert('$tekst')\">";
+		}
 		if ($art == 'PO' && $konto_id && is_numeric($konto_id)) { #20190116
 			$k = 0;
 			$qtxt = "select id,gruppe from adresser where art='K' and id='$konto_id'";

@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- includes/salesInvoicePosting.php --- ver 5.1.1 --- 2026-12-10 ---
+// --- includes/salesInvoicePosting.php --- ver 5.1.1 --- 2026-12-18 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -26,6 +26,8 @@
 // 20261113 CDX/NTR Extract debtor invoice ledger posting from ordrefunc.php (SD-599).
 // 20261201 CDX/NTR Preserve MB-49 refusal checks for POS card payments that write no ledger rows.
 // 20261210 CDX/NTR Carry master's reverse-charge VAT rules and mixed Konto tender posting into the sales engine.
+// 20261217 CL/MMR SST-1037 The order's and the lines' project numbers are escaped before they go into the posting SQL, so P'1 posts.
+// 20261218 CL/MMR SST-1037 The stored project numbers are escaped with db_escape_string(..., false), so a LATIN9 ledger keeps their bytes (Saul's review).
 
 require_once __DIR__ . '/invoicePosting.php';
 require_once __DIR__ . '/orderFuncIncludes/posPaymentType.php';
@@ -136,8 +138,9 @@ function post_sales_invoice($id, $kilde) {
 	while ($r = db_fetch_array($q)) {
 		$art = $r['art'];
 		$afd = $r['afd'] * 1; # 21081206
-		if ($kilde == 'Dagsafslutning')
+		if ($kilde == 'Dagsafslutning') {
 			$art = 'PO';
+		}
 		$ordre_id = $r['id']; #20120905
 		$konto_id = $r['konto_id'];
 		$kontonr = str_replace(" ", "", $r['kontonr']);
@@ -150,9 +153,10 @@ function post_sales_invoice($id, $kilde) {
 		$momssats = $r['momssats'] * 1;
 		$valuta = $r['valuta'];
 		$kred_ord_id = $r['kred_ord_id'];
-		if (!$valuta)
+		if (!$valuta) {
 			$valuta = $baseCurrency;
-		$projekt[0] = $r['projekt'];
+		}
+		$projekt[0] = db_escape_string((string)$r['projekt'], false); # 20261217 Only used in SQL: a project number like P'1 no longer breaks the posting (SST-1037)
 		$betalingsbet = $r['betalingsbet'];
 		$betalingsdage = (int)$r['betalingsdage'];
 		$betalt = (float)$r['betalt'];
@@ -216,30 +220,35 @@ function post_sales_invoice($id, $kilde) {
 				$konto_id = 0;
 				$kontonr = NULL;
 			}
-		} else
+		} else {
 			$kasse = 0;
-		if ($momssats)
+		}
+		if ($momssats) {
 			$moms += $r['moms'] * 1;
+		}
 		$sum += $r['sum'] + $r['moms'];
 		$ordreantal = $x;
 		$forfaldsdate = usdate(forfaldsdag($r['fakturadate'], $betalingsbet, $betalingsdage));
-		if ($art == 'PO')
+		if ($art == 'PO') {
 			$r2 = db_fetch_array(db_select("select id, afd from ansatte where initialer = '$r[ref]'", __FILE__ . " linje " . __LINE__));
-		else
+		} else {
 			$r2 = db_fetch_array(db_select("select id, afd from ansatte where navn = '$r[ref]'", __FILE__ . " linje " . __LINE__));
+		}
 		#		$afd=$r2['afd']*1;#sikkerhed for at 'afd' har en vaerdi # udkommenteret 20181128
 		$ansat = $r2['id'] * 1;
-		if ($no_faktbill == 1)
+		if ($no_faktbill == 1) {
 			$bilag = '0';
-		else
+		} else {
 			$bilag = trim($fakturanr);
+		}
 		$udlign = 0;
 		$qtxt = "select pris,vat_price,antal,rabat,momssats,momsfri,omvbet,vat_account from ordrelinjer where ordre_id='$ordre_id' order by vat_account";
 		$q2 = db_select($qtxt, __FILE__ . " linje " . __LINE__);
 		while ($r2 = db_fetch_array($q2)) {
 			if ($r2['momssats'] && !$r2['momsfri'] && !($r2['omvbet'] && $art != 'PO')) { # 20261119 no VAT on a reverse-charge line of an invoice
-				if (!$r2['vat_account'])
+				if (!$r2['vat_account']) {
 					$r2['vat_account'] = $vatAccount[0]; # kan fjernes fra ver 3.7.6
+				}
 				$lineTotal = afrund($r2['pris'] * $r2['antal'] - $r2['pris'] * $r2['antal'] * $r2['rabat'] / 100, 2);
 				$lineVat = afrund($lineTotal * $r2['momssats'] / 100, 2);
 				for ($v = 0; $v < count($vatAccount); $v++) {
@@ -631,7 +640,7 @@ function post_sales_invoice($id, $kilde) {
 	$q = db_select("select distinct(projekt) from ordrelinjer where $tmp and vare_id >'0'", __FILE__ . " linje " . __LINE__);
 	while ($r = db_fetch_array($q)) {
 		$p++;
-		$projekt[$p] = trim($r['projekt']);
+		$projekt[$p] = db_escape_string(trim((string)$r['projekt']), false); # 20261217 Only used in SQL, also via $projektliste (SST-1037)
 		($projektliste) ? $projektliste .= "<br>" . $projekt[$p] : $projektliste = $projekt[$p];
 	}
 	($p) ? $projektantal = $p : $projektantal = 1;
@@ -1244,7 +1253,7 @@ function sales_invoice_balance_difference($id, $headerTotal, $valuta, $valutakur
 	$q = db_select("select distinct(coalesce(projekt,'')) as projekt from ordrelinjer where $tmp and vare_id >'0'", __FILE__ . " linje " . __LINE__);
 	while ($r = db_fetch_array($q)) {
 		$p++;
-		$projekt[$p] = trim($r['projekt']);
+		$projekt[$p] = db_escape_string(trim($r['projekt']), false); # 20261217 Only used in SQL (SST-1037)
 	}
 	$projektantal = ($p) ? $p : 1;
 	if (!$p)
