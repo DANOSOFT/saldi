@@ -1,6 +1,6 @@
 <?php
 //
-// -- lager/optalling.php ------------------- ver 5.1.1 -- 2026-12-08 --
+// -- lager/optalling.php ------------------- ver 5.1.1 -- 2026-12-16 --
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -73,6 +73,8 @@
 // 20261208 CL/MMR SST-1068 The escaped item number in the count form, the red X links and the uncounted-list link use the page charset, so an item number with æøå is no longer emptied on a LATIN9 regnskab.
 // 20261208 CL/LH Merge of master into #1199: SST-1069's summed counts run on this branch's key per item and variant (variant 0 and NULL alike), its recount list and set_warehouse_stock(), which write the summed count on the warehouse's own row.
 //                vis_optalling() takes master's escaped item number and keeps this branch's NULL test, so an item numbered 0 is still looked up alone.
+// 20261216 CL/MMR SST-1105 Looking up an item, importing a count and Bogfør with an earlier count date keep the current stock in lagerstatus: the stock on the count date plus the purchases and sales dated after it (stock_movements_after()).
+//                 They wrote the stock on the count date there, so the item card, the lists and the webshop stock sync lost every purchase and sale since.
 
 /**
  * Injected by ../includes/connect.php (through includes/settings.php) and ../includes/online.php, included below:
@@ -375,10 +377,15 @@ if ($varenr) {
 		for ($l = 1; $l < count($ls_id); $l++) {
 			db_modify("delete from lagerstatus where id = '$ls_id[$l]'", __FILE__ . " linje " . __LINE__);
 		}
+		// 20261216 SST-1105 $beholdning is the stock on the count date, shown and counted against; lagerstatus keeps the stock now
+		$stockNow = (float)$beholdning;
+		if ($date != date("Y-m-d")) {
+			$stockNow += stock_movements_after($r['id'], 0, $lager, $date);
+		}
 		if (isset($ls_id[0]) && $ls_id[0]) {
-			$qtxt = "update lagerstatus set beholdning='$beholdning' where id='$ls_id[0]'";
+			$qtxt = "update lagerstatus set beholdning='$stockNow' where id='$ls_id[0]'";
 		} else {
-			$qtxt = "insert into lagerstatus (vare_id,variant_id,beholdning,lager) values ('$r[id]','0','$beholdning','$lager')";
+			$qtxt = "insert into lagerstatus (vare_id,variant_id,beholdning,lager) values ('$r[id]','0','$stockNow','$lager')";
 		}
 		db_modify($qtxt, __FILE__ . " linje " . __LINE__);
 
@@ -933,7 +940,9 @@ function bogfor($lager, $nulstil_ej_optalt, $dato, $bogfor, $godkend_regdif)
 													}else list($a,$b)=explode(".",$id);
 						*/
 						# 20261105 On the row opdat_behold() writes too, with any other row for the variant and warehouse set to 0.
-						set_warehouse_stock($vare_id[$v], $variant_id[$v], $lager, $ny_beholdning[$id]);
+						# 20261216 SST-1105 The count is the stock on the count date; lagerstatus gets the stock now, with the movements after it.
+						$stockNow = $ny_beholdning[$id] + stock_movements_after($vare_id[$v], $variant_id[$v], $lager, $transdate);
+						set_warehouse_stock($vare_id[$v], $variant_id[$v], $lager, $stockNow);
 						if ($reguleres[0] < 0) {
 							$tmp = $reguleres[0] * -1;
 							$qtxt = "insert into batch_kob(vare_id,linje_id,kobsdate,fakturadate,ordre_id,antal,pris,rest,lager,variant_id)";
@@ -1272,6 +1281,32 @@ function set_warehouse_stock($vare_id, $variant_id, $lager, $beholdning)
 	}
 }
 
+/**
+ * An item's purchases less its sales on a warehouse dated after a day, for one variant or for the item without variants.
+ *
+ * A count is the stock on its count date, so the stock now is that stock plus these movements. lagerstatus keeps
+ * the stock now, as the item card, the lists and the webshop stock sync read it. A batch without a date counts
+ * here, as the counts on a date leave it out and the stock now (opdat_behold()) takes it in.
+ *
+ * @param int|string $vare_id Item id
+ * @param int|string|null $variant_id Variant id, 0 for the item without variants
+ * @param int|string $lager Warehouse number; below 1 counts as 1, as in stock_rows_condition()
+ * @param string $date The count date, yyyy-mm-dd
+ * @return float Purchases less sales dated after $date
+ */
+function stock_movements_after($vare_id, $variant_id, $lager, $date)
+{
+	$condition = stock_rows_condition($vare_id, $lager, $variant_id);
+	$date = db_escape_string((string)$date);
+	$qtxt = "select sum(antal) as antal from batch_kob where $condition and (kobsdate > '$date' or kobsdate is null)";
+	$r = db_fetch_array(db_select($qtxt, __FILE__ . " linje " . __LINE__));
+	$movements = (float)($r['antal'] ?? 0);
+	$qtxt = "select sum(antal) as antal from batch_salg where $condition and (salgsdate > '$date' or salgsdate is null)";
+	$r = db_fetch_array(db_select($qtxt, __FILE__ . " linje " . __LINE__));
+	$movements -= (float)($r['antal'] ?? 0);
+	return $movements;
+}
+
 function gentael($lager)
 {
 
@@ -1476,24 +1511,28 @@ function importer($lager, $dato)
 					if ($vare_id) {
 						$beholdning = 0;
 						$qtxt = "select sum(antal) as antal from batch_kob where vare_id='$vare_id' and variant_id='$variant_id' and kobsdate<='$transdate'";
-						if ($lager <= 1)
+						if ($lager <= 1) {
 							$qtxt .= " and lager<='1'";
-						else
+						} else {
 							$qtxt .= " and lager='$lager'";
+						}
 						$r = db_fetch_array(db_select($qtxt, __FILE__ . " linje " . __LINE__));
 						$beholdning += $r['antal'];
 						$qtxt = "select sum(antal) as antal from batch_salg where vare_id='$vare_id' and variant_id='$variant_id' and salgsdate<='$transdate'";
-						if ($lager <= 1)
+						if ($lager <= 1) {
 							$qtxt .= " and lager<='1'";
-						else
+						} else {
 							$qtxt .= " and lager='$lager'";
+						}
 						$r = db_fetch_array(db_select($qtxt, __FILE__ . " linje " . __LINE__));
 						$beholdning -= $r['antal'];
 						$qtxt = "insert into regulering (vare_id,optalt,beholdning,bogfort,tidspkt,variant_id,lager) values ";
 						$qtxt .= "('$vare_id','$antal','$beholdning','0','$tidspkt','$variant_id',$lager)";
 						db_modify($qtxt, __FILE__ . " linje " . __LINE__);
 						# 20261105 On one row, as Bogfør does; it set every row for the variant and warehouse to the stock.
-						set_warehouse_stock($vare_id, $variant_id, $lager, $beholdning);
+						# 20261216 SST-1105 The count is listed against the stock on the count date; lagerstatus keeps the stock now.
+						$stockNow = $beholdning + stock_movements_after($vare_id, $variant_id, $lager, $transdate);
+						set_warehouse_stock($vare_id, $variant_id, $lager, $stockNow);
 						$indsat++;
 					} elseif ($r = db_fetch_array(db_select("select id,vare_id from variant_varer where lower(variant_stregkode)='" . db_escape_string($varenr) . "'", __FILE__ . " linje " . __LINE__))) {
 						$variant_id = $r['id'] * 1;
