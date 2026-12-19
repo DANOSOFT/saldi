@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- finans/kassekladde.php --- ver 5.1.1 --- 2026-12-10 ---
+// --- finans/kassekladde.php --- ver 5.1.1 --- 2026-12-15 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -285,6 +285,8 @@
 // 20261207 CL/MMR SST-1022 accountAutocomplete.js?v= bumped: picking an account in the lookup skips Moms and moves to the field Tab would reach.
 // 20261210 CL/LH The print view does not save a sort (kksort/kkdir) its URL carries, and prints a note "0" in its header (Codex on the PR #1243 merge).
 //                The print header escapes the note with htmlspecialchars() (a LATIN9 € no longer prints as ¤); a rejected amount leaves the balance line off the paper.
+// 20261214 CL/SZ SST-1044 find_kontonr() no longer escapes the search text it gives the debitor and kreditor lookups, which now escape it themselves.
+// 20261215 CL/SZ SST-1044 The Åbne poster column headings sort the list again: funktion=openpost is in the lookup map, with its own five column names.
 
 
 require_once __DIR__ . '/kassekladde_includes/journalHistory.php';
@@ -1120,14 +1122,19 @@ if ($_GET) {
 	$lookupFiles = array(
 		'debitorLookup'  => 'debitorLookup.php',
 		'creditorLookup' => 'creditorLookup.php',
+		'openpost'       => 'openpost_inc.php',
 	);
-	// The column headers of both lookups; the lookups put «sort» straight into ORDER BY.
-	$lookupSorts = array('kontonr', 'firmanavn', 'addr1', 'addr2', 'postnr', 'bynavn', 'kontakt', 'tlf');
+	// The column headers of each lookup, the only values its column links send as «sort».
+	$partySorts = array('kontonr', 'firmanavn', 'addr1', 'addr2', 'postnr', 'bynavn', 'kontakt', 'tlf');
+	$lookupSorts = array(
+		'debitorLookup'  => $partySorts,
+		'creditorLookup' => $partySorts,
+		'openpost'       => array('konto_nr', 'firmanavn', 'faktnr', 'transdate', 'amount'),
+	);
 	if ($sort !== null && $sort !== '' && $funktion !== null && $funktion !== '') {
-		if (!is_string($funktion) || !isset($lookupFiles[$funktion]) || !in_array($sort, $lookupSorts, true)) {
-			// Not one of the two lookups with one of their column names: show the journal as it is stored, before the
-			// line values in the address can reach the staged line. (The Åbne poster column links, funktion=openpost,
-			// used to die here with a fatal error.)
+		if (!is_string($funktion) || !isset($lookupFiles[$funktion]) || !in_array($sort, $lookupSorts[$funktion], true)) {
+			// Not one of the lookups with one of its column names: show the journal as it is stored, before the
+			// line values in the address can reach the staged line.
 			print "<meta http-equiv='refresh' content='0;URL=../finans/kassekladde.php?kladde_id=$kladde_id'>";
 			exit;
 		}
@@ -5521,13 +5528,15 @@ if (($bogfort && $bogfort != '-') || $udskriv) {
 	function find_kontonr($fokus, $art, $kontonr, $id, $kladde_id, $bilag, $dato, $beskrivelse, $d_type, $debet, $k_type, $kredit, $faktura, $belob, $momsfri, $afd, $projekt, $ansat, $valuta, $forfaldsdato, $betal_id, $opslag_id)
 	{
 
-		$tmp = db_escape_string(strtolower(if_isset($kontonr, '')));
+		// The lookups below escape the search text themselves, so they get it unescaped
+		$pattern = strtolower(if_isset($kontonr, ''));
 		$specChar = "À,Á,Â,Ã,Ä,Å,Æ,Ç,È,É,Ê,Ë,Ì,Í,Î,Ï,Ð,Ñ,Ò,Ó,Ô,Õ,Ö,Ø,Ù,Ú,Û,Ü,Ý,Þ,"; #20190503
 		$specChar .= "ß,à,á,â,ã,ä,å,æ,ç,è,é,ê,ë,ì,í,î,ï,ð,ñ,ò,ó,ô,õ,ö,ø,ù,ú,û,ü,ý,þ,ÿ";
 		$chkstr = explode(',', $specChar);
 		for ($x = 0; $x < count($chkstr); $x++) {
-			$tmp = str_replace($chkstr[$x], '%', $tmp);
+			$pattern = str_replace($chkstr[$x], '%', $pattern);
 		}
+		$tmp = db_escape_string($pattern);
 		$x = 0;
 		$qtxt = "select kontonr from adresser where art = '$art' and lower(firmanavn) like '%$tmp%' and lukket != 'on'";
 		$q = db_select($qtxt, __FILE__ . " linje " . __LINE__);
@@ -5540,10 +5549,10 @@ if (($bogfort && $bogfort != '-') || $udskriv) {
 		elseif ($x > 1) {
 			if ($art == 'D') {
 				include('kassekladde_includes/debitorLookup.php');
-				debitorLookup($tmp, 'firmanavn', $fokus, $opslag_id, $id, $kladde_id, $bilag, $dato, $beskrivelse, $d_type, $debet, $k_type, $kredit, $faktura, $belob, $momsfri, $afd, $projekt, $ansat, $valuta, $forfaldsdato, $betal_id, $opslag_id);
+				debitorLookup($pattern, 'firmanavn', $fokus, $opslag_id, $id, $kladde_id, $bilag, $dato, $beskrivelse, $d_type, $debet, $k_type, $kredit, $faktura, $belob, $momsfri, $afd, $projekt, $ansat, $valuta, $forfaldsdato, $betal_id, $opslag_id);
 			} else {
 				include('kassekladde_includes/creditorLookup.php');
-				creditorLookup($tmp, 'firmanavn', $fokus, $opslag_id, $id, $kladde_id, $bilag, $dato, $beskrivelse, $d_type, $debet, $k_type, $kredit, $faktura, $belob, $momsfri, $afd, $projekt, $ansat, $valuta, $forfaldsdato, $betal_id, $opslag_id);
+				creditorLookup($pattern, 'firmanavn', $fokus, $opslag_id, $id, $kladde_id, $bilag, $dato, $beskrivelse, $d_type, $debet, $k_type, $kredit, $faktura, $belob, $momsfri, $afd, $projekt, $ansat, $valuta, $forfaldsdato, $betal_id, $opslag_id);
 			}
 		} else
 			return ($kontonr);
