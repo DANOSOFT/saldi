@@ -1,5 +1,5 @@
 <?php
-// --- includes/bilag.php --- ver 5.1.1 --- 2026-11-30 ---
+// --- includes/bilag.php --- ver 5.1.1 --- 2026-12-11 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -38,36 +38,58 @@
 // 20261104 CL/ASR An attachment folder that cannot be made shows the error box (includes/errorReport.php) instead of the text with the phone number; it comes again on the page the refresh leads to.
 // 20261113 CDX/NTR Align the file header with the release version and history conventions.
 // 20261130 CL/MMR SST-1052 vis_bilag: a voucher on external FTP is fetched with ncftpRun() (no shell), the file is copied in PHP.
+// 20261204 CL/MMR SST-1080 Pool and voucher files are handled with PHP file functions (copy, rename, unlink) and the image tools with an argument list (includes/bilagFileFunc.php), never a command line.
+//                 File names from the request must be a bare name of a file in this regnskab's folder.
+//                 Ret filnavn and Slet are named handlers (bilagPoolRename(), bilagPoolDelete()); Slet removes the chosen pool file and its .desc.
+//                 Every POST needs the CSRF token, and the pool needs the cash journal right.
+//                 Includes in the page head use __DIR__, and the if_isset() key lookups in the edited blocks use ifset().
+//                 Gennemse picks, renames, converts and copies the pool file as before, but in named handlers before the page is drawn (bilagPoolRenameSpaces(), bilagPoolSelect(), bilagPoolPrepare(), bilagPoolTempCopy()).
+//                 The posted pool and voucher fields are read once at the top ($posted) and passed to upload_bilag() and gennemse(); upload_bilag()'s journal update casts or escapes every value.
+//                 A new journal line from the pool gets intval() of the voucher number, so an empty or missing one is 0 as before.
+//                 The remaining if_isset() key lookups in gennemse() ($r['faktura']) and in the request block ($_GET/$_POST) use ifset().
+// 20261207 CL/MMR SST-1080 Slet and Ret filnavn act only on the file the form posts (puljefil); the address only picks the file that is shown.
+//                 Ret filnavn for a file that is not in the pool changes nothing and shows only a link back to the pool; that link and the pool list's links encode their values.
+//                 Indsæt removes only the inserted file's own .desc (bilagPoolOwnDesc()), not another .desc whose name starts the same way.
+// 20261210 CL/MMR SST-1080 vis_bilag keeps the voucher's own name for the copy in temp (also with ", $ or `), now that external FTP is fetched without a shell (SST-1052); the name in the frame's address is URL-encoded.
+// 20261211 CL/MMR SST-1080 A pool request for another kilde than the cash journal is refused (bilagPoolRefused(), 403) before anything changes; the pool's cash-journal key no longer reaches orders or Historik.
 @session_start();
 $s_id=session_id();
 $css="../css/standard.css";
 
 $title="Kassebilag";
-include("../includes/connect.php");
-// The key follows the kilde the page acts on: the posted one only together with a posted kilde_id (as below).
-$bilagKilde = !empty($_POST['kilde_id']) ? (isset($_POST['kilde']) ? (string) $_POST['kilde'] : '') : (isset($_GET['kilde']) ? (string) $_GET['kilde'] : '');
-$permission_key = ($bilagKilde === 'kassekladde') ? 'finans.kassekladde' : (($bilagKilde === 'ordrer') ? 'debitor.ordre|kreditor.ordre' : 'debitor.konti|kreditor.konti');
-include("../includes/online.php");
-include("../includes/std_func.php");
-include("../includes/topline_settings.php");
+include(__DIR__ . "/connect.php");
+require_once(__DIR__ . "/bilagFileFunc.php");
+// The key follows the kilde the page acts on; the voucher pool belongs to the cash journal (bilagPermissionKey()).
+$permission_key = bilagPermissionKey($_GET, $_POST);
+include(__DIR__ . "/online.php");
+include(__DIR__ . "/std_func.php");
+include(__DIR__ . "/topline_settings.php");
+// Every form on this page posts back here and carries the session's token.
+if (isset($_SERVER['REQUEST_METHOD']) && $_SERVER['REQUEST_METHOD'] === 'POST') {
+	perm_require_post_csrf(false);
+}
+// The voucher pool is keyed to the cash journal, so a pool request for another kilde is refused before anything changes.
+if (bilagPoolRefused($_GET, $_POST)) {
+	perm_refuse('bilag.pool kilde', 'includes/bilag.php');
+}
 print "<div align=\"center\">";
 $filnavn = NULL;
 
 if(($_GET)||($_POST)) {
 
-	$funktion=if_isset($_GET['funktion']);
+	$funktion=ifset($_GET, 'funktion');
 	if (isset($_GET['kilde_id'])) {
 		$kilde_id = (int) $_GET['kilde_id'];
-		$kilde    = if_isset($_GET['kilde']);
-		$bilag_id = (int) if_isset($_GET['bilag_id']);
-		$bilag    = if_isset($_GET['bilag']);
-		$fokus    = if_isset($_GET['fokus']);
-		$ny       = if_isset($_GET['ny']);
-		$vis      = if_isset($_GET['vis']);
-		$filnavn  = basename((string) if_isset($_GET['filnavn']));
+		$kilde    = ifset($_GET, 'kilde');
+		$bilag_id = (int) ifset($_GET, 'bilag_id');
+		$bilag    = ifset($_GET, 'bilag');
+		$fokus    = ifset($_GET, 'fokus');
+		$ny       = ifset($_GET, 'ny');
+		$vis      = ifset($_GET, 'vis');
+		$filnavn  = basename((string) ifset($_GET, 'filnavn'));
 	} 
 	if (isset($_POST['kilde_id']) && $_POST['kilde_id']) {
-		$submit      = if_isset($_POST['submit']);
+		$submit      = ifset($_POST, 'submit');
 		$kilde_id    = (int) $_POST['kilde_id'];
 		$kilde       = $_POST['kilde'];
 		$bilag_id    = (int) $_POST['bilag_id'];
@@ -131,14 +153,17 @@ if(($_GET)||($_POST)) {
 		</style>
 	<?php
 	$xalert=__line__." ".findtekst(1410, $sprog_id);
+	// The posted pool and voucher fields, read once here and passed to the actions. puljefil stays as posted, so an
+	// absent name ('') and a refused one can be told apart.
+	$posted = bilagPostedFields($_POST);
 	
 	if (isset($_POST['indsaet_bilag'])) {
-		upload_bilag($kilde_id,$kilde,$bilag_id,$bilag,$fokus,$filnavn,$funktion,$nfs_mappe);
+		upload_bilag($kilde_id,$kilde,$bilag_id,$bilag,$fokus,$filnavn,$funktion,$nfs_mappe,$posted);
 		exit;
 	}
 	if (isset($_POST['pulje'])||$funktion=='gennemse') {
-		$puljefil=if_isset($_GET['puljefil']);
-		gennemse($kilde_id,$kilde,$bilag_id,$bilag,$fokus,$filnavn,$puljefil,$nfs_mappe);
+		$puljefil = bilagFileName(ifset($_GET, 'puljefil', ''));
+		gennemse($kilde_id,$kilde,$bilag_id,$bilag,$fokus,$filnavn,$puljefil,$nfs_mappe,$posted);
 	}
 	
 	if ($filnavn) {
@@ -159,7 +184,7 @@ if(($_GET)||($_POST)) {
 			
 			$tmp = "../temp/".$db."/".$filnavn;
 			if(move_uploaded_file($_FILES['uploadedfile']['tmp_name'][$i], "$tmp")) {
-				upload_bilag($kilde_id, $kilde, $bilag_id, $bilag, $fokus, $filnavn, $funktion, $nfs_mappe);
+				upload_bilag($kilde_id, $kilde, $bilag_id, $bilag, $fokus, $filnavn, $funktion, $nfs_mappe, $posted);
 				$uploadedFiles++;
 			}
 		}
@@ -187,6 +212,7 @@ global $sprog_id;
 			print "<input type=\"hidden\" name=\"bilag_id\" value=$bilag_id>";
 			print "<input type=\"hidden\" name=\"bilag\" value=$bilag>";
 			print "<input type=\"hidden\" name=\"fokus\" value=$fokus>";
+			print "<input type=\"hidden\" name=\"csrf_token\" value=\"" . htmlspecialchars(bilagCsrfToken()) . "\">";
 			print "<tr><td width=100% align=center> ".findtekst(1412, $sprog_id).": <input class=\"inputbox\" name=\"pulje\" type=\"submit\" value=\"".findtekst(1413, $sprog_id)."\"/><br /></td></tr>\n";
 			print "</form>";
 		}
@@ -198,24 +224,27 @@ global $sprog_id;
 	print "<input type=\"hidden\" name=\"bilag_id\" value=$bilag_id>\n";
 	print "<input type=\"hidden\" name=\"bilag\" value=$bilag>\n";
 	print "<input type=\"hidden\" name=\"fokus\" value=$fokus>\n";
+	print "<input type=\"hidden\" name=\"csrf_token\" value=\"" . htmlspecialchars(bilagCsrfToken()) . "\">\n";
 	print "<tr><td width=100% align=center> ".findtekst(1414, $sprog_id).": <input class=\"inputbox\" name=\"uploadedfile[]\" type=\"file\" multiple /><br /></td></tr>\n";
 	print "<tr><td><br></td></tr>\n";
 	print "<tr><td align=center><input type=\"submit\" value=\"".findtekst(1078, $sprog_id)."\" /></td></tr>\n";
 	print "<tr><td></form></td></tr>\n";
 }
 
-function upload_bilag($kilde_id,$kilde,$bilag_id,$bilag,$fokus,$filnavn,$funktion,$nfs_mappe){
+function upload_bilag($kilde_id,$kilde,$bilag_id,$bilag,$fokus,$filnavn,$funktion,$nfs_mappe,$posted){
 	global $charset;
 	global $db;
 	global $bruger_id;
 	global $exec_path;
 
 	$readOnly=0;
-	$puljefil=if_isset($_POST['puljefil']);
+	// A file from the pool is named by its bare name and must be a file in this regnskab's pool.
+	$puljefil = bilagFileName($posted['puljefil']);
+	$poolRefused = ($posted['puljefil'] !== '' && ($puljefil === '' || bilagFileInFolder("../$nfs_mappe/$db/pulje", $puljefil) === ''));
 
 	if (!isset($exec_path)) $exec_path="/usr/bin";
 	
-	if ($puljefil || file_exists("../temp/$db/$filnavn")) {
+	if (!$poolRefused && ($puljefil || file_exists("../temp/$db/$filnavn"))) {
 		$x=0;
 		if (!file_exists("../".$nfs_mappe."/".$db)) {
 		  mkdir ("../".$nfs_mappe."/".$db,0777);
@@ -228,17 +257,17 @@ function upload_bilag($kilde_id,$kilde,$bilag_id,$bilag,$fokus,$filnavn,$funktio
 		
 		$r=db_fetch_array(db_select("select * from grupper where art='bilag'",__FILE__ . " linje " . __LINE__));
 		if($box6=$r['box6']) {
-			$puljefil=if_isset($_POST['puljefil']);
-			$bilag=if_isset($_POST['bilag']);	
-			$dato=if_isset($_POST['dato']);
-			$beskrivelse=if_isset($_POST['beskrivelse']);
-			$debet=if_isset($_POST['debet']);
-			$kredit=if_isset($_POST['kredit']);
-			$fakturanr=if_isset($_POST['fakturanr']);
-			$sum=if_isset($_POST['sum']);
-			$sag=if_isset($_POST['sag']);
-			$afd=if_isset($_POST['afd']);
-			$projekt=if_isset($_POST['projekt']);
+			$bilag = $posted['bilag'];
+			$dato = $posted['dato'];
+			$beskrivelse = $posted['beskrivelse'];
+			$debet = $posted['debet'];
+			$kredit = $posted['kredit'];
+			$fakturanr = $posted['fakturanr'];
+			$sum = $posted['sum'];
+			$sag = $posted['sag'];
+			$afd = $posted['afd'];
+			$projekt = $posted['projekt'];
+			$d_type = $k_type = '';
 			
 			if ($kilde=="kassekladde" || $kilde=="ordrer") {
 				$mappe='bilag';
@@ -248,9 +277,9 @@ function upload_bilag($kilde_id,$kilde,$bilag_id,$bilag,$fokus,$filnavn,$funktio
 				$tidspkt=date("U");
 				if ($kilde=="kassekladde") {
 					if (!$bilag_id) {
-						$bilag*=1;
-						db_modify("insert into kassekladde (bilag,beskrivelse,kladde_id) values ('$bilag','$tidspkt','$kilde_id')",__FILE__ . " linje " . __LINE__);
-						$r=db_fetch_array(db_select("select id from kassekladde where bilag='$bilag' and beskrivelse='$tidspkt' and kladde_id='$kilde_id'",__FILE__ . " linje " . __LINE__));
+						$bilag = intval($bilag); // an empty or missing voucher number is 0, as before
+						db_modify("insert into kassekladde (bilag,beskrivelse,kladde_id) values ('$bilag','$tidspkt','" . intval($kilde_id) . "')",__FILE__ . " linje " . __LINE__);
+						$r=db_fetch_array(db_select("select id from kassekladde where bilag='$bilag' and beskrivelse='$tidspkt' and kladde_id='" . intval($kilde_id) . "'",__FILE__ . " linje " . __LINE__));
 						$bilag_id=$r['id'];
 					}
 					$undermappe="kladde_$kilde_id";
@@ -287,9 +316,8 @@ function upload_bilag($kilde_id,$kilde,$bilag_id,$bilag,$fokus,$filnavn,$funktio
 			else $fra="../temp/".$db."/".$filnavn;
 			$til="../".$nfs_mappe."/".$db."/".$mappe."/".$undermappe."/".$bilagfilnavn;
 			
-			// system ("mv '$fra' '$til'\n");
 			// copy instead of moving. This allows us to keep the original file in temp for reference.
-			system ("cp '$fra' '$til'\n");
+			if (is_file($fra)) copy($fra, $til);
 			
 			if (file_exists("../".$nfs_mappe."/".$db."/".$mappe."/".$undermappe."/".$bilagfilnavn)) $tjek='ok';
 			else {
@@ -298,18 +326,10 @@ function upload_bilag($kilde_id,$kilde,$bilag_id,$bilag,$fokus,$filnavn,$funktio
 				return;
 			}
 			
-			if ($dh = opendir("../".$nfs_mappe."/".$db."/pulje/")) {
-				$slettet=0;	
-				while (($file = readdir($dh)) !== false) {
-					if ($slettet==0 && substr($file,-5)=='.desc') {
-						$descfil=str_replace("desc","",$file);
-						if (substr($puljefil,0,strlen($descfil))==$descfil) {
-							system ("rm ../".$nfs_mappe."/".$db."/pulje/".$descfil."desc\n");
-							$slettet=1;
-						}
-					}
-				}
-				closedir($dh);
+			// The inserted pool file's own .desc (same name, extension .desc) is removed; no other .desc is touched.
+			if ($puljefil) {
+				$desc = bilagPoolOwnDesc("../".$nfs_mappe."/".$db."/pulje", $puljefil);
+				if ($desc !== '') unlink($desc);
 			}
 			
 			if ($puljefil) $filnavn=$puljefil;
@@ -362,13 +382,13 @@ function upload_bilag($kilde_id,$kilde,$bilag_id,$bilag,$fokus,$filnavn,$funktio
 					($r['bogfort'] != '-')?$readOnly=1:$readOnly=0; 
 				}
 				if ($puljefil && $readOnly == 0) {
-					$qt1.= "bilag='$bilag' ";
-					$qt1.= ",transdate='".usdate($dato)."',beskrivelse='".db_escape_string($beskrivelse)."',";
-					$qt1.= "d_type='$d_type',debet='$debet',k_type='$k_type',kredit='$kredit',faktura='$fakturanr',";
-					$qt1.= "amount='".usdecimal($sum)."',afd='$afd',projekt='$projekt',";
+					$qt1.= "bilag='" . intval($bilag) . "' ";
+					$qt1.= ",transdate='" . db_escape_string(usdate($dato)) . "',beskrivelse='" . db_escape_string($beskrivelse) . "',";
+					$qt1.= "d_type='" . db_escape_string($d_type) . "',debet='" . db_escape_string($debet) . "',k_type='" . db_escape_string($k_type) . "',kredit='" . db_escape_string($kredit) . "',faktura='" . db_escape_string($fakturanr) . "',";
+					$qt1.= "amount='" . db_escape_string(usdecimal($sum)) . "',afd='" . intval($afd) . "',projekt='" . db_escape_string($projekt) . "',";
 				}
 			}
-			$qt1.= "dokument='".db_escape_string($new_dokument)."' where id = '$bilag_id'";
+			$qt1.= "dokument='".db_escape_string($new_dokument)."' where id = '" . intval($bilag_id) . "'";
 			db_modify($qt1,__FILE__ . " linje " . __LINE__);
 			
 		} else { 
@@ -391,6 +411,8 @@ function vis_bilag($kilde_id,$kilde,$bilag_id,$fokus,$filnavn,$nfs_mappe){
 	global $exec_path;
 
 	$readOnly=0;
+	// The copy in temp is named after the voucher (a bare name), so the attachment list in vis_bilag.php finds it.
+	$filnavn = bilagFileName($filnavn);
 	
 	if (!isset($exec_path)) $exec_path="/usr/bin";
 	$r=db_fetch_array(db_select("select * from kassekladde where id='$bilag_id'",__FILE__ . " linje " . __LINE__));
@@ -411,7 +433,7 @@ function vis_bilag($kilde_id,$kilde,$bilag_id,$fokus,$filnavn,$nfs_mappe){
 		$google_docs=$r['box7'];
 		$fra="../".$nfs_mappe."/".$db."/".$mappe."/".$undermappe."/".$bilagfilnavn;
 		$til="../temp/".$db."/".$filnavn;
-			system ("cp '$fra' '$til'\n");
+		if ($filnavn !== '' && is_file($fra)) copy($fra, $til);
 	} else {
 		$box1=$r['box1'];
 		$box2=$r['box2'];
@@ -427,67 +449,47 @@ function vis_bilag($kilde_id,$kilde,$bilag_id,$fokus,$filnavn,$nfs_mappe){
 		}
 		require_once(__DIR__ . '/ncftpFunc.php');
 		ncftpRun($box1, $box2, $box3, array("cd $mappe", "cd $undermappe", "get $bilagfilnavn", "bye"), "../temp/$db", "ftplog.txt");
-		if (file_exists("../temp/$db/$bilagfilnavn")) {
+		if ($filnavn !== '' && file_exists("../temp/$db/$bilagfilnavn")) {
 			copy("../temp/$db/$bilagfilnavn", "../temp/$db/$filnavn");
 		}
 	}
-	print "<tr><td width=100% height=100% align=\"center\" valign=\"middle\"><iframe frameborder=\"no\" width=\"100%\" height=\"100%\" scrolling=\"auto\" src=\"vis_bilag.php?filnavn=$filnavn&db=$db&bilag_id=$bilag_id&kilde_id=$kilde_id&kilde=$kilde\"></iframe></td></tr>\n";
+	print "<tr><td width=100% height=100% align=\"center\" valign=\"middle\"><iframe frameborder=\"no\" width=\"100%\" height=\"100%\" scrolling=\"auto\" src=\"vis_bilag.php?filnavn=".rawurlencode($filnavn)."&db=$db&bilag_id=$bilag_id&kilde_id=$kilde_id&kilde=$kilde\"></iframe></td></tr>\n";
 }
 
-function gennemse($kilde_id,$kilde,$bilag_id,$bilag,$fokus,$filnavn,$puljefil,$nfs_mappe){
+function gennemse($kilde_id,$kilde,$bilag_id,$bilag,$fokus,$filnavn,$puljefil,$nfs_mappe,$posted){
 	global $bruger_id,$db,$exec_path;
 	global $sprog_id;
 	
 
 	$afd =  $beskrivelse = $debet = $dato = $fakturanr = $kredit = $projekt = $readOnly = $sag = $sum = NULL;
 
-	(isset($_POST['unlink']) && $_POST['unlink'])?$unlink=1:$unlink=0;
-	(isset($_POST['rename']) && $_POST['rename'])?$rename=1:$rename=0;
-	(isset($_POST['unlinkFile']) && $_POST['unlinkFile'])?$unlinkFile=$_POST['unlinkFile']:$unlinkFile=NULL;
-	(isset($_POST['upload_bilag']) && $_POST['upload_bilag']=='inds&aelig;t')?$indsaet=1:$indsaet=0;
-	$newFileName = if_isset($_POST['newFileName']);
+	$unlink = $posted['unlink'] ? 1 : 0;
+	$rename = $posted['rename'] ? 1 : 0;
+	$indsaet = $posted['indsaet'] ? 1 : 0;
+	$newFileName = $posted['newFileName'];
+	if (!isset($exec_path)) $exec_path = "/usr/bin";
 
-	$descfil=if_isset($_POST['descfil']);
+	// The shown pool file is named by its bare name (from the address, else the form) and must be a file in this
+	// regnskab's pool; anything else counts as no choice, so the first file is shown. Slet and Ret filnavn change only
+	// the file the form names (puljefil), and only when that is a file in the pool; otherwise they change nothing.
+	$poolDir = "../".$nfs_mappe."/".$db."/pulje";
+	$puljefil = bilagFileName($puljefil);
+	if ($puljefil === '') $puljefil = bilagFileName($posted['puljefil']);
+	if ($puljefil !== '' && bilagFileInFolder($poolDir, $puljefil) === '') $puljefil = '';
+	$target = bilagFileName($posted['puljefil']);
+	if ($target !== '' && bilagFileInFolder($poolDir, $target) === '') $target = '';
 
-	if ($rename && $newFileName && $newFileName != $puljefil) {
-	  $legalChars = array('a','b','c','d','e','f','g','h','i','j','k','l','m','n','o','p','q','r','s','t','u','v','x','y','z');
-		array_push($legalChars,'0','1','2','3','4','5','6','7','8','9','_','-','.');
-		$nfn = trim($newFileName);
-		$nfn = str_replace('æ','ae',$nfn);
-		$nfn = str_replace('Æ','AE',$nfn);
-		$nfn = str_replace('ø','oe',$nfn);
-		$nfn = str_replace('Ø','OE',$nfn);
-		$nfn = str_replace('å','aa',$nfn);
-		$nfn = str_replace('Å','AA',$nfn);
-		$newFileName = '';
-		for ($x=0;$x<strlen($nfn);$x++) {
-			
-			$c1=substr($nfn,$x,1);
-			$c2=strtolower($c1);
-			if (!in_array($c2,$legalChars)) $c1 = '_';
-			$newFileName.= $c1; 
-		}
-		$tmpA = explode('.',$puljefil);
-		if (count($tmpA) > 1) $ext = end($tmpA);
-		else $ext = NULL;
-		$newFileName= trim($newFileName,' ._'); 
-		$tmpA = explode('.',$newFileName);
-		if (count($tmpA) > 1) $newExt = end($tmpA);
-		else $newExt = NULL;
-	if ($bruger_id == '-1') echo "$puljefil $newExt<br>";
-		if (strtolower($ext) != strtolower($newExt)) $newFileName.= ".$ext"; 
-		$newFileName= trim($newFileName,' ._'); 
-		rename("../".$nfs_mappe."/$db/pulje/$puljefil","../".$nfs_mappe."/$db/pulje/$newFileName"); 
-		$puljefil = $newFileName;
+	if ($rename && $target === '') {
+		// The posted file is not in the pool (any more): nothing is renamed or prepared, only a link back to the pool.
+		$back = "../includes/bilag.php?" . http_build_query(array('bilag' => (string) $bilag, 'bilag_id' => (int) $bilag_id, 'kilde_id' => (int) $kilde_id, 'kilde' => (string) $kilde, 'fokus' => (string) $fokus, 'funktion' => 'gennemse'), '', '&', PHP_QUERY_RFC3986);
+		print "<tr><td align=center><a href=\"" . htmlspecialchars($back) . "\">" . findtekst(1413, $sprog_id) . "</a></td></tr>\n";
+		exit;
 	}
-	if ($unlink && $unlinkFile) {
-		if ($descfil) system("rm ../".$nfs_mappe."/$db/pulje/$descfil\n");
-		if ($unlinkFile) system("rm $unlinkFile\n");
-		elseif (isset($_POST['puljefil'])) {
-			$puljefil=if_isset($_POST['puljefil']);
-			if ($puljefil) system("rm ../".$nfs_mappe."/$db/pulje/$puljefil\n");
-		}
-#exit;
+	if ($rename && $newFileName && $newFileName != $target) {
+		$puljefil = bilagPoolRename($poolDir, $target, $newFileName);
+	}
+	if ($unlink) {
+		if ($target !== '') bilagPoolDelete($poolDir, $target);
 		print "<meta http-equiv=\"refresh\" content=\"0;URL=../includes/bilag.php?bilag=$bilag&bilag_id=$bilag_id&kilde_id=$kilde_id&kilde=$kilde&fokus=$fokus&funktion=gennemse\">";
 		exit;
 	}
@@ -505,7 +507,7 @@ function gennemse($kilde_id,$kilde,$bilag_id,$bilag,$fokus,$filnavn,$puljefil,$n
 		$beskrivelse=$r['beskrivelse'];
 		$debet=$r['d_type'].$r['debet'];
 		$kredit=$r['k_type'].$r['kredit'];
-		$fakturanr = if_isset($r['faktura']);
+		$fakturanr = ifset($r, 'faktura');
 		$sum=dkdecimal($r['amount']);
 		$qtxt = "select bogfort from kladdeliste where id='$r[kladde_id]'";
 		$r=db_fetch_array(db_select($qtxt,__FILE__ . " linje " . __LINE__));
@@ -516,60 +518,18 @@ function gennemse($kilde_id,$kilde,$bilag_id,$bilag,$fokus,$filnavn,$puljefil,$n
 	$url=str_replace("/includes/bilag.php","/temp/$db/pulje/",$url);
 	if ($_SERVER['HTTPS']) $url="s".$url;
 	$url="http".$url;
-	if (!$puljefil) {
-		if (is_dir($dir)) {
-			if ($dh = opendir($dir)) {
-				while (($file = readdir($dh)) !== false) {
-					if (substr($file,0,1)!='.' && substr($file,-5)!='.desc') {
-						if (!$puljefil) $puljefil=$file;
-					}
-				}
-				closedir($dh);
-			}
-		}
-	}
-	print "<form name=\"gennemse\" action=\"bilag.php?funktion=gennemse&puljefil=$puljefil\" method=\"post\">\n";
-	print "<input type=\"hidden\" name=\"puljefil\" value=$puljefil>\n";
-	print "<input type=\"hidden\" name=\"filnavn\" value=$filnavn>\n";
-	print "<input type=\"hidden\" name=\"kilde_id\" value=$kilde_id>\n";
-	print "<input type=\"hidden\" name=\"kilde\" value=$kilde>\n";
-	print "<input type=\"hidden\" name=\"bilag_id\" value=$bilag_id>\n";
-	print "<input type=\"hidden\" name=\"bilag\" value=$bilag>\n";
-	print "<input type=\"hidden\" name=\"fokus\" value=$fokus>\n";
-	print "<tr><td width=15% height=\"70%\" align=center><table width=\"100%\" height=\"100%\" border=\"0\" cellspacing=\"0\" cellpadding=\"0\" style=\"border: 3px solid rgb(180, 180, 255); padding: 0pt 0pt 1px;\"><tbody>\n";
-	print "<tr><td width=100% align=center>\n";
-	$fil_nr=0;
-		if (is_dir($dir)) {
-			$files = scandir($dir);
-			sort($files);
-			foreach ($files as $file) {
-				if ($file != '.' && $file != '..' && substr($file,-5)!='.desc') {
-# 				if (substr($file,0,1)!='.' && substr($file,-5)!='.desc') {
-					if (strpos($file,' ')) {
-						$newFile = str_replace (' ','_',$file);
-						$from = "../".$nfs_mappe."/".$db."/pulje/".$file;
-						$to   = "../".$nfs_mappe."/".$db."/pulje/".$newFile;
-						system ("mv '$from' '$to'\n");
-						$file = $newFile;
-					}
-					($file == $puljefil)?$bgcolor='#aaaaaa':$bgcolor='#ffffff'; 
-					$fil_nr++;
-					$hreftxt = "../includes/bilag.php?funktion=gennemse&kilde_id=$kilde_id&kilde=$kilde";
-					$hreftxt.= "&bilag=$bilag&bilag_id=$bilag_id&dato=$dato&fokus=$fil_nr&puljefil=$file ";
-					$hreftxt.= "onfocus=\"document.forms[0].fokus.value=this.name;\" id=\"$fil_nr\"";
-					print "<tr><td bgcolor=\"$bgcolor\">";
-					print "<a href=$hreftxt>$file</a></td></tr>\n";
-				}
-			}
-#			closedir($dh);
-		}
-#	}
+	// The pool file is chosen, renamed and converted as before, but before the page is drawn (named handlers), so the
+	// form, the list and the preview use the name the file has afterwards.
+	$spaced = bilagPoolRenameSpaces($poolDir);
+	if (isset($spaced[$puljefil])) $puljefil = $spaced[$puljefil];
+	$puljefil = bilagPoolSelect($poolDir, $puljefil);
+	$corrected = 0;
 	if ($puljefil) {
+		list($puljefil, $corrected) = bilagPoolPrepare($poolDir, $puljefil, $exec_path);
+		bilagPoolTempCopy($poolDir, "../temp/$db/pulje", $puljefil);
 		$tmp="../../../".$nfs_mappe."/$db/pulje/$puljefil";
-		if (!is_dir("../temp/$db/pulje")) mkdir("../temp/$db/pulje"); 
-		system("cd ../temp/$db/pulje\nrm *\ncp $tmp .\n");
 	} else {
-	$ccalert= __line__." ".findtekst(1416, $sprog_id);
+		$ccalert= __line__." ".findtekst(1416, $sprog_id);
 		print "<BODY onLoad=\"javascript:alert('$ccalert')\">\n";
 		if ($kilde=="kassekladde") $tmp="../finans/kassekladde.php?kladde_id=$kilde_id&fokus=$fokus";
 		elseif ($kilde=="ordrer") $tmp="../debitor/ordre.php?id=$kilde_id&fokus=$fokus";
@@ -577,101 +537,41 @@ function gennemse($kilde_id,$kilde,$bilag_id,$bilag,$fokus,$filnavn,$puljefil,$n
 		print "<meta http-equiv=\"refresh\" content=\"0;URL=$tmp\">\n";
 		exit;
 	}
+	print "<form name=\"gennemse\" action=\"bilag.php?funktion=gennemse&puljefil=" . rawurlencode($puljefil) . "\" method=\"post\">\n";
+	print "<input type=\"hidden\" name=\"puljefil\" value=\"" . htmlspecialchars($puljefil) . "\">\n";
+	print "<input type=\"hidden\" name=\"filnavn\" value=$filnavn>\n";
+	print "<input type=\"hidden\" name=\"kilde_id\" value=$kilde_id>\n";
+	print "<input type=\"hidden\" name=\"kilde\" value=$kilde>\n";
+	print "<input type=\"hidden\" name=\"bilag_id\" value=$bilag_id>\n";
+	print "<input type=\"hidden\" name=\"bilag\" value=$bilag>\n";
+	print "<input type=\"hidden\" name=\"fokus\" value=$fokus>\n";
+	print "<input type=\"hidden\" name=\"csrf_token\" value=\"" . htmlspecialchars(bilagCsrfToken()) . "\">\n";
+	print "<tr><td width=15% height=\"70%\" align=center><table width=\"100%\" height=\"100%\" border=\"0\" cellspacing=\"0\" cellpadding=\"0\" style=\"border: 3px solid rgb(180, 180, 255); padding: 0pt 0pt 1px;\"><tbody>\n";
+	print "<tr><td width=100% align=center>\n";
+	$fil_nr=0;
+	if (is_dir($dir)) {
+		$files = scandir($dir);
+		sort($files);
+		foreach ($files as $file) {
+			if ($file != '.' && $file != '..' && substr($file,-5)!='.desc') {
+				($file == $puljefil)?$bgcolor='#aaaaaa':$bgcolor='#ffffff';
+				$fil_nr++;
+				$hreftxt = "../includes/bilag.php?funktion=gennemse&kilde_id=$kilde_id&kilde=$kilde";
+				$hreftxt.= "&bilag=" . rawurlencode((string) $bilag) . "&bilag_id=$bilag_id&dato=" . rawurlencode((string) $dato) . "&fokus=$fil_nr&puljefil=" . rawurlencode($file) . " ";
+				$hreftxt.= "onfocus=\"document.forms[0].fokus.value=this.name;\" id=\"$fil_nr\"";
+				print "<tr><td bgcolor=\"$bgcolor\">";
+				print "<a href=$hreftxt>" . htmlspecialchars($file) . "</a></td></tr>\n";
+			}
+		}
+	}
 	print "</td></tr>\n";
 	print "<tr><td width=100% align=center><br></td></tr>\n";
 	print "</table></td>\n";
 	print "<td rowspan=\"2\" width=85% height=\"100%\" align=center><table width=\"100%\" height=\"100%\" border=\"0\" cellspacing=\"0\" cellpadding=\"0\" style=\"border: 3px solid rgb(180, 180, 255); padding: 0pt 0pt 1px;\"><tbody>";
 	print	"<tr><td width=100% align=center>";
-	$corrected = 0;
 	$ext = pathinfo($puljefil, PATHINFO_EXTENSION);
 	$fullName = "../$nfs_mappe/$db/pulje/$puljefil";
-	$descfil = $newName = str_replace($ext,'.desc',$fullName);
-	if (strpos($fullName,'æ')) {
-		$newName = str_replace('æ','ae',$fullName);
-		exec("mv \"$fullName\" \"$newName\"\n"); 
-		$fullName = $newName ; 
-		$corrected = 1;
-	}
-	if (strpos($fullName,'ø')) {
-		$newName = str_replace('ø','oe',$fullName);
-		exec("mv \"$fullName\" \"$newName\"\n"); 
-		$fullName = $newName ; 
-		$corrected = 1;
-	}
-	if (strpos($fullName,'å')) {
-		$newName = str_replace('å','aa',$fullName);
-		exec("mv \"$fullName\" \"$newName\"\n"); 
-		$fullName = $newName ; 
-		$corrected = 1;
-	}
-	if (strpos($fullName,'Æ')) {
-		$newName = str_replace('Æ','AE',$fullName);
-		exec("mv \"$fullName\" \"$newName\"\n"); 
-		$fullName = $newName ; 
-		$corrected = 1;
-	}
-	if (strpos($fullName,'Ø')) {
-		$newName = str_replace('Ø','OE',$fullName);
-		exec("mv \"$fullName\" \"$newName\"\n"); 
-		$fullName = $newName ; 
-		$corrected = 1;
-	}
-	if (strpos($fullName,'Å')) {
-		$newName = str_replace('Å','AA',$fullName);
-		exec("mv \"$fullName\" \"$newName\"\n"); 
-		$fullName = $newName ; 
-		$corrected = 1;
-	}
-	if (strpos($fullName,'(')) {
-		$newName = str_replace('(','_',$fullName);
-		exec("mv \"$fullName\" \"$newName\"\n"); 
-		$fullName = $newName ; 
-		$corrected = 1;
-	}
-	if (strpos($fullName,')')) {
-		$newName = str_replace(')','_',$fullName);
-		exec("mv \"$fullName\" \"$newName\"\n"); 
-		$fullName = $newName ; 
-		$corrected = 1;
-	}
-	if (strpos($fullName,'?')) {
-		$newName = str_replace('?','_',$fullName);
-		exec("mv \"$fullName\" \"$newName\"\n"); 
-		$fullName = $newName ; 
-		$corrected = 1;
-	}
-	if (!$ext) {
-		$newName = $fullName.'.pdf';
-		exec("mv \"$fullName\" \"$newName\"\n"); 
-		$fullName = $newName ;
-		$puljefil = $puljefil.'.pdf';
-		$corrected = 1;
-	}
-	if (strtolower($ext) != 'pdf') {
-		$choices = array('bmp','jpg','jpeg','png','tif','tiff');
-#		$tmp=str_replace($fullName);
-		if (in_array(strtolower($ext),$choices)) {
-			$fs = filesize($fullName);
-			if ($fs > 500000) {
-				$reduce = round (50000000 / $fs, 0);
-				exec("$exec_path/mogrify -resize $reduce% $fullName");
-			}
-			$newName =  str_replace($ext,'pdf',$fullName);
-			$puljefil = str_replace($ext,'pdf',$puljefil);
-			exec("$exec_path/convert $fullName $newName");
-			if (file_exists($newName))  {
-				if (filesize($newName) > 10) {
-					unlink($fullName);
-					$fullName = $newName;
-				} else unlink($newName);
-			} 
-			$corrected = 1;
-		} 
-	}
-#	if ($bruger_id == '-1') {
-#		echo $corrected;
-#		exit;
-#	}
+	$descfil = str_replace($ext,'.desc',$fullName);
 	if ($corrected == '1') {
 		print "<meta http-equiv=\"refresh\" content=\"0;URL=../includes/bilag.php?bilag=$bilag&bilag_id=$bilag_id&kilde_id=$kilde_id&kilde=$kilde&fokus=$fokus&funktion=gennemse&puljefil=\">";
 	}
@@ -685,8 +585,7 @@ function gennemse($kilde_id,$kilde,$bilag_id,$bilag,$fokus,$filnavn,$puljefil,$n
 	print "<tr><td><table width=\"100%\" height=\"100%\" border=\"0\" cellspacing=\"0\" cellpadding=\"0\" style=\"border: 3px solid rgb(180, 180, 255); padding: 0pt 0pt 1px;\"><tbody>";
 	$tmp="../../".$dir."/".$descfil.".desc";
 	if (file_exists($tmp)) {
-		system("cd ../temp/$db/pulje\ncp $tmp .\n");
-		$fp=fopen("../temp/$db/pulje/$descfil.desc","r");
+		$fp=fopen($tmp,"r");
 		while($linje=trim(fgets($fp))) {
 			if (strtolower(substr($linje,0,6))=='bilag:') $bilag=trim(substr($linje,6));
 			if (strtolower(substr($linje,0,5))=='dato:') $dato=trim(substr($linje,5));
@@ -744,8 +643,6 @@ function gennemse($kilde_id,$kilde,$bilag_id,$bilag,$fokus,$filnavn,$puljefil,$n
 	if ($readOnly) print "<td> $projekt</td><tr>";
 	else print "<td><input type=\"text\" style=\"width:150px\" name=\"projekt\" value=\"$projekt\"</td></tr>\n";	
 	print "</tbody></table></td></tr>\n";
-	print "<input type=\"hidden\" style=\"width:150px\" name=\"unlinkFile\" value=\"$fullName\"</td></tr>\n";	
-	print "<input type=\"hidden\" style=\"width:150px\" name=\"descfil\" value=\"$descfil\"</td></tr>\n";	
 	print "</form>";
 	print "<script language=\"javascript\">";
 	print "document.gennemse.$fokus.focus();";
