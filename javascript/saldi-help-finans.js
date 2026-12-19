@@ -1,4 +1,4 @@
-// ---- javascript/saldi-help-finans.js --- ver 5.1.0 --- 2026.11.19 ---
+// ---- javascript/saldi-help-finans.js --- ver 5.1.1 --- 2026.12.18 ---
 // Copyright (c) 2026 Danosoft ApS. Licensed under the GNU General Public License, version 2 or later.
 //
 // The help panel's page knowledge for the finance module (window.SaldiHelpContent.pages, doc/hjaelp_saldi_ai.md §3.2,
@@ -25,6 +25,7 @@
 //                 Kontokort Q4 (the type) and Q5 (the number) for a new account; Rapporter Q4 and Udlign Q2 corrected.
 // 20261119 CL/ASR Rapporter Q5 explains how Resultat and Balance are split, by the Sideskift account or else by account type,
 //                 now that a chart without a Sideskift account no longer alerts; 'sideskift' stays among its words.
+// 20261218 CL/SZ SST-880 Bankafstemning: BA8 (the up/down arrows) is gone with the arrows; a balance difference shows BA7 only.
 (function () {
   'use strict';
 
@@ -2931,7 +2932,8 @@
     // ---- Bankafstemning (finans/bankReconcile.php)
     // Rapporter, button Afstem bank (rapport_includes/forside.php:592); rapport.php:332-334 redirects the frame here.
     // Upload :222-233 (MAX_FILE_SIZE 100000), columns and Posteringskonto :386-512 (Afstem only when all set, :444-456),
-    // result :759-866 (bank left, Saldi right, red = no match, red (x) = balance difference, up/down arrows :804-822),
+    // result (bank left, Saldi right, each bank row next to the Saldi row of the same date and amount, red = no match,
+    // red (x) = balance difference),
     // no financial year :709-714. finans/rapport_includes/bankReconcile.php is a stale copy of bankimport.php that
     // rapport.php never includes.
 
@@ -2969,7 +2971,6 @@
         label: showKey('ba', 'BA7'),
         kind: 'status'
       }),
-      BA8: task('ba', 'BA8', 2, { target: 'a[href*="&up="], a[href*="&down="]', label: showKey('ba', 'BA8'), kind: 'button' }),
       BA9: task('ba', 'BA9', 2, { target: 'td[colspan="10"][style*="color:red"]', label: showKey('ba', 'BA9'), kind: 'status' }),
       BA10: task('ba', 'BA10', 2)       // Print side in the shell's topbar (topbar.php:498, main.php:1148-1158 prints the frame): no Vis mig
     };
@@ -3047,7 +3048,7 @@
           ids.push('BA3', 'BA4');
         } else if (state === 'afstemt') {
           if (f.bankRoed || f.saldiRoed) ids.push('BA6');
-          if (f.saldoForskel) ids.push('BA7', 'BA8');
+          if (f.saldoForskel) ids.push('BA7');
           ids.push('BA10', 'BA1');
         }
         return unique(ids);

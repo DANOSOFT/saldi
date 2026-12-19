@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- finans/bankReconcile.php --- ver 5.1.1 --- 2026.11.13 ---
+// --- finans/bankReconcile.php --- ver 5.1.1 --- 2026.12.18 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -35,6 +35,12 @@
 //                instead of guessing one charset for the whole file, which turned æøå into '?'.
 // 20260916 SS Declared $permission_key (roles & permissions, phase 3)
 // 20261113 CDX/NTR Align the file header with the release version and history conventions.
+// 20261218 CL/SZ SST-880: Afstem bank shows each bank row next to the ledger row with the same date and amount (bankReconcilePairs()), not the one at the same position.
+//                A day booked in the reverse order of the bank file no longer pairs debits with credits.
+//                Removed the up/down arrows and the pos numbering: the page no longer writes transaktioner.pos.
+//                Both text columns are escaped in the tenant's charset, so æøå no longer empties a cell on a LATIN9 tenant.
+//                CodeRabbit: Saldi's running balance adds the booked amounts (3 decimals); only the matching uses the amount in øre.
+//                A date's unmatched ledger rows follow its last bank row also when the bank file has that date twice, apart.
 ini_set("auto_detect_line_endings", true);
 
 @session_start();
@@ -52,7 +58,6 @@ include_once(__DIR__ . '/../includes/stdFunc/bankImportEncoding.php');
 include("../includes/topline_settings.php");
 
 global $menu;
-global $fokus;
 
 if (!isset($menu)) $menu = '';
 if (!isset($buttonStyle)) $buttonStyle = '';
@@ -648,44 +653,13 @@ function vis_data($filnavn, $splitter, $feltnavn, $feltantal, $kontonr, $vend)
 }
 function reconcile($filnavn, $splitter, $feltnavn, $feltantal, $kontonr, $vend)
 {
-	global $bgcolor, $bgcolor5, $bruger_id, $charset, $fokus, $regnaar, $sprog_id;
+	global $bgcolor, $bgcolor5, $charset;
 	$kontonr = intval($kontonr);
 	$splitter = bankReconcileSplitter($splitter);
 	$fileLines = bankReconcileFileLines($filnavn, $vend);
-	$bankAmount = $bankDate = $bankSaldo = $bankText = $match = array();
-	$transAmount = $transDate = $transId = $transPos = $transText = array();
+	$bankDate = array();
 
-	$feltnavne = if_isset($feltnavn, '', 0);
-	for ($i = 1; $i < count($feltnavn); $i++) {
-		$feltnavne .= "|" . if_isset($feltnavn, '', $i);
-	}
-	$up = intval(if_isset($_GET, 0, 'up'));
-	$down = intval(if_isset($_GET, 0, 'down'));
-	if ($up) {
-		$fokus = "u" . $up;
-	}
-	if ($down) {
-		$fokus = "d" . $down;
-	}
-	$byt = intval(if_isset($_GET, 0, 'byt'));
-	/*
-		if ($byt) {
-			$qtxt = "select transdate from transaktioner where id = '$byt'";
-		}
-	*/
-	if ($up && $byt) {
-		$qtxt = "update transaktioner set pos = pos+1 where id = $byt";
-		db_modify($qtxt, __FILE__ . " linje " . __LINE__);
-		$qtxt = "update transaktioner set pos = pos-1 where id = $up";
-		db_modify($qtxt, __FILE__ . " linje " . __LINE__);
-	} elseif ($down && $byt) {
-		$qtxt = "update transaktioner set pos = pos-1 where id = $byt";
-		db_modify($qtxt, __FILE__ . " linje " . __LINE__);
-		$qtxt = "update transaktioner set pos = pos+1 where id = $down";
-		db_modify($qtxt, __FILE__ . " linje " . __LINE__);
-	}
 	print "</td></tr><tr><td><table width = '100%' height = '100%' valign = 'top'>";
-	#	for ($l=0;$l<count($feltnavn);$l++) print "<td>$l $feltnavn[$l]</td>";
 	$rows = bankReconcileRows($fileLines, $splitter, $feltnavn);
 	if (!$rows) {
 		print '</table>';
@@ -693,9 +667,6 @@ function reconcile($filnavn, $splitter, $feltnavn, $feltantal, $kontonr, $vend)
 	}
 	foreach ($rows as $line => $row) {
 		$bankDate[$line] = $row['date'];
-		$bankAmount[$line] = $row['amount'];
-		$bankSaldo[$line] = $row['saldo'];
-		$bankText[$line] = $row['text'];
 	}
 	$startdate = min($bankDate);
 	$enddate = max($bankDate);
@@ -723,155 +694,109 @@ function reconcile($filnavn, $splitter, $feltnavn, $feltantal, $kontonr, $vend)
 	$r = db_fetch_array(db_select($qtxt, __FILE__ . " linje " . __LINE__));
 	$primo += (float)if_isset($r, 0, 'amount');
 
-	// Highest existing pos per date, so rows still on pos=0 get positions that
-	// cannot collide with already-numbered rows on the same date.
-	$maxPos = array();
-	$qtxt = "SELECT transdate, MAX(pos) AS maxpos FROM transaktioner WHERE kontonr = '$kontonr' ";
-	$qtxt .= "AND transdate >= '$startdate' AND transdate <= '$enddate' AND (debet != 0 OR kredit != 0) GROUP BY transdate";
-	$q = db_select($qtxt, __FILE__ . " linje " . __LINE__);
-	while ($r = db_fetch_array($q)) {
-		$maxPos[$r['transdate']] = (int)$r['maxpos'];
-	}
-
-	$counter = $i = 1;
+	$ledger = array();
 	$qtxt = "select * FROM transaktioner WHERE kontonr = '$kontonr' AND transdate >= '$startdate' AND transdate <= '$enddate' ";
 	$qtxt .= "AND (debet != 0 OR kredit != 0) order by transdate,pos,id desc";
 	$q = db_select($qtxt, __FILE__ . " linje " . __LINE__);
 	while ($r = db_fetch_array($q)) {
-		$transId[$i] = $r['id'];
-		$transPos[$i] = $r['pos'];
-		$transDate[$i] = $r['transdate'];
-		$transText[$i] = $r['beskrivelse'];
-		$transAmount[$i] = $r['debet'] - $r['kredit'];
-		if ($i == 1 || $transDate[$i] != $transDate[$i - 1]) {
-			$counter = (int)if_isset($maxPos, 0, $transDate[$i]) + 1;
-		}
-		if ($transPos[$i] == 0) {
-			$qtxt = "update transaktioner set pos = '$counter' where id = '$transId[$i]'";
-			db_modify($qtxt, __FILE__ . " linje " . __LINE__);
-		}
-		$counter++;
-		$i++;
+		$ledger[] = array(
+			'date' => $r['transdate'],
+			'text' => $r['beskrivelse'],
+			'amount' => afrund($r['debet'] - $r['kredit'], 2),   // shown and matched in øre
+			'booked' => (float)$r['debet'] - (float)$r['kredit'],   // added to the balance as booked (3 decimals)
+		);
 	}
 	$transSaldo = $primo;
 
-	$bg = $i = 0;
-	print "<tr><td>Dato</td><td>Tekst</td><td>Beløb</td><td>Saldo</td><td colspan='2'></td>";
+	$bg = '';
+	print "<tr><td>Dato</td><td>Tekst</td><td>Beløb</td><td>Saldo</td>";
 	print "<td>Dato</td><td>Tekst</td><td>Beløb</td><td>Saldo</td></tr>";
-	$lineNumbers = array_keys($rows);
-	foreach ($lineNumbers as $rowIndex => $l) {
-		$match[$l] = 0;
-		for ($x = 1; $x <= count($transAmount); $x++) {
-			if (if_isset($transDate, '', $x) == if_isset($bankDate, '', $l) && !in_array(if_isset($transId, 0, $x), $match)) {
-				#echo "$transDate[$x] == $bankDate[$l] && $bankAmount[$l]<br>";
-				#if ($bankDate[$l] == '2023-12-01') echo "$transDate[$x] == $bankDate[$l] && $transAmount[$x] == $bankAmount[$l]<br>";
-				if (if_isset($transAmount, 0, $x) == if_isset($bankAmount, 0, $l)) {
-					$match[$l] = $transId[$x];
-				}
-			}
-		}
-		$amountLine = 0;
+	foreach (bankReconcilePairs($rows, $ledger) as $pair) {
+		$bank = $pair['bank'];
+		$trans = $pair['ledger'];
+		$txtcolor = ($bank && $trans) ? 'black' : 'red';
 		($bg == $bgcolor) ? $bg = $bgcolor5 : $bg = $bgcolor;
 		print "<tr bgcolor = '$bg' >";
-		($match[$l]) ? $txtcolor = 'black' : $txtcolor = 'red';
-		print "<td style='color:$txtcolor'>" . if_isset($bankDate, '', $l) . "</td>
-		<td style='color:$txtcolor'>" . htmlspecialchars(if_isset($bankText, '', $l), ENT_QUOTES) . "</td>
-		<td style='color:$txtcolor'>" . dkdecimal(if_isset($bankAmount, 0, $l)) . "</td>
-		<td style='color:$txtcolor'>" . dkdecimal(if_isset($bankSaldo, 0, $l)) . "</td>";
-		/*
-											  for ($c = 0; $c < count($columns[$l]); $c++) {
-												  if (isset($feltnavn[$c]) && $feltnavn[$c]) {
-													  if ($feltnavn[$c] == 'belob' || $feltnavn[$c] == 'saldo') {
-														  if (is_numeric($columns[$l][$c])) {
-															  $amountLine = 1;
-															  if ($feltnavn[$c] == 'saldo')
-																  $accountSaldo = $columns[$l][$c];
-														  }
-														  print "<td align = 'right'>" . dkdecimal($columns[$l][$c]) . "</td>";
-													  } else
-														  print "<td>" . $columns[$l][$c] . "</td>";
-												  }
-											  }
-											  */
-		$amountLine = 1;
-		if ($amountLine && $match[$l] && isset($transAmount[$i + 1])) {
-			$i++;
-			$transSaldo += $transAmount[$i];
-			$transtjek = afrund(if_isset($bankAmount, 0, $l) - $transAmount[$i], 2);
-			($transtjek != 0) ? $txtcolor = 'red' : $txtcolor = 'black';
-			$saldotjek = afrund(if_isset($bankSaldo, 0, $l) - $transSaldo, 2);
-			#			($saldotjek != 0) ? $txtcolor = 'red' : $txtcolor = 'black';
-			print "<td width = '25px'>";
-			if ($i > 1 && $transDate[$i - 1] == $transDate[$i]) {
-				print "<a href='../finans/bankReconcile.php?reconcile=1&filnavn=$filnavn&kontonr=$kontonr&vend=$vend";
-				print "&up=$transId[$i]&byt=" . $transId[$i - 1] . "&feltnavne=$feltnavne&splitter=$splitter' id='u$transId[$i]'>";
-				print "<img src='../ikoner/up.png' width='25px' height='25px' style='border: 0px solid;'></a>";
-			} else {
-				print "<a href='../finans/bankReconcile.php?reconcile=1&filnavn=$filnavn&kontonr=$kontonr&vend=$vend";
-				print "&feltnavne=$feltnavne&splitter=$splitter' id='u$transId[$i]'>";
-			}
-			print "</td>";
-			print "<td width = '25px'>";
-			if (isset($transDate[$i + 1]) && $transDate[$i] == $transDate[$i + 1]) {
-				print "<a href='../finans/bankReconcile.php?reconcile=1&filnavn=$filnavn&kontonr=$kontonr&vend=$vend";
-				print "&down=$transId[$i]&byt=" . $transId[$i + 1] . "&feltnavne=$feltnavne&splitter=$splitter' id='d$transId[$i]'>";
-				print "<img src='../ikoner/down.png' width='25px' height='25px' style='border: 0px solid;'></a>";
-			} else {
-				print "<a href='../finans/bankReconcile.php?reconcile=1&filnavn=$filnavn&kontonr=$kontonr&vend=$vend";
-				print "&feltnavne=$feltnavne&splitter=$splitter' id='d$transId[$i]'>";
-			}
-			print "</td>";
-			print "<td style='color:$txtcolor'>$transDate[$i]</td>";
-			print "<td style='color:$txtcolor'>$transText[$i]</td>";
-			print "<td align = 'right' style='color:$txtcolor'>" . dkdecimal($transAmount[$i]) . "</td>";
+		if ($bank) {
+			print "<td style='color:$txtcolor'>" . $bank['date'] . "</td>";
+			print "<td style='color:$txtcolor'>" . htmlspecialchars($bank['text'], ENT_QUOTES, $charset) . "</td>";
+			print "<td style='color:$txtcolor'>" . dkdecimal($bank['amount']) . "</td>";
+			print "<td style='color:$txtcolor'>" . dkdecimal($bank['saldo']) . "</td>";
+		} else {
+			print "<td colspan = '4'></td>";
+		}
+		if ($trans) {
+			$transSaldo += $trans['booked'];
+			print "<td style='color:$txtcolor'>" . $trans['date'] . "</td>";
+			print "<td style='color:$txtcolor'>" . htmlspecialchars((string)$trans['text'], ENT_QUOTES, $charset) . "</td>";
+			print "<td align = 'right' style='color:$txtcolor'>" . dkdecimal($trans['amount']) . "</td>";
 			print "<td align = 'right' style='color:$txtcolor'>" . dkdecimal($transSaldo) . "</td>";
-			if ($saldotjek) {
-				print "<td align = 'right' style='color:red'>(" . dkdecimal(if_isset($bankSaldo, 0, $l) - $transSaldo) . ")</td>";
+			// The bank balance this ledger row is held against: its partner's, or for a leftover the day's last bank row's.
+			if ($pair['saldo'] !== null && afrund($pair['saldo'] - $transSaldo, 2)) {
+				print "<td align = 'right' style='color:red'>(" . dkdecimal($pair['saldo'] - $transSaldo) . ")</td>";
 			}
 		} else {
-			print "<td colspan = '6'></td>";
+			print "<td colspan = '4'></td>";
 		}
 		print "</tr>";
-		if ($bankDate[$l] != ($bankDate[$lineNumbers[$rowIndex + 1] ?? -1] ?? null)) {
-			$txtcolor = 'red';
-			while (isset($transDate[$i + 1]) && $bankDate[$l] == $transDate[$i + 1]) {
-				$i++;
-				$transSaldo += $transAmount[$i];
-				$saldotjek = afrund($bankSaldo[$l] - $transSaldo, 2);
-				print "<tr><td colspan = '4'></td>";
-				print "<td width = '25px'>";
-				if ($i > 1 && $transDate[$i - 1] == $transDate[$i]) {
-					$actualDate = $transDate[$i];
-					print "<a href='../finans/bankReconcile.php?reconcile=1&filnavn=$filnavn&kontonr=$kontonr&vend=$vend";
-					print "&up=$transId[$i]&byt=" . $transId[$i - 1] . "&feltnavne=$feltnavne&splitter=$splitter' id='u$transId[$i]'>";
-					print "<img src='../ikoner/up.png' width='25px' height='25px' style='border: 0px solid;'></a>";
-				} else {
-					print "<a href='../finans/bankReconcile.php?reconcile=1&filnavn=$filnavn&kontonr=$kontonr&vend=$vend";
-					print "&feltnavne=$feltnavne&splitter=$splitter' id='u$transId[$i]'>";
-				}
-				print "</td>";
-				print "<td width = '25px'>";
-				if (isset($transDate[$i + 1]) && $transDate[$i] == $transDate[$i + 1]) {
-					print "<a href='../finans/bankReconcile.php?reconcile=1&filnavn=$filnavn&kontonr=$kontonr&vend=$vend";
-					print "&down=$transId[$i]&byt=" . $transId[$i + 1] . "&feltnavne=$feltnavne&splitter=$splitter' id='d$transId[$i]'>";
-					print "<img src='../ikoner/down.png' width='25px' height='25px' style='border: 0px solid;'></a>";
-				} else {
-					print "<a href='../finans/bankReconcile.php?reconcile=1&filnavn=$filnavn&kontonr=$kontonr&vend=$vend";
-					print "&feltnavne=$feltnavne&splitter=$splitter' id='d$transId[$i]'>";
-				}
-				print "</td>";
-				print "<td style='color:$txtcolor'>$transDate[$i]</td>";
-				print "<td style='color:$txtcolor'>$transText[$i]</td>";
-				print "<td align = 'right' style='color:$txtcolor'>" . dkdecimal($transAmount[$i]) . "</td>";
-				print "<td align = 'right' style='color:$txtcolor'>" . dkdecimal($transSaldo) . "</td>";
-				if ($saldotjek) {
-					print "<td align = 'right' style='color:red'>(" . dkdecimal(if_isset($bankSaldo, 0, $l) - $transSaldo) . ")</td>";
-				}
-				print "</tr>";
-			}
-		}
 	}
 	print "</table>";
+}
+
+/**
+ * Puts each bank row next to the first unused ledger row with the same date and amount, in the bank file's order.
+ * A ledger row that matches nothing follows the last bank row of its date; on a date the bank file lacks, it comes
+ * before the next later bank date, and after the last one at the end. Each ledger row is shown once.
+ *
+ * @param array<int, array{date: string, amount: float, saldo: float, text: string}> $rows Bank rows (bankReconcileRows()).
+ * @param array<int, array{date: string, text: string, amount: float, booked: float}> $ledger Ledger rows in booking order.
+ * @return array<int, array{bank: ?array, ledger: ?array, saldo: ?float}> saldo: the bank balance the ledger row is checked against.
+ */
+function bankReconcilePairs(array $rows, array $ledger)
+{
+	$pairs = $used = array();
+	$bankDates = array_flip(array_column($rows, 'date'));
+	$bankRows = array_values($rows);
+	$lastOfDate = array();   // the index of each date's last bank row, also when the file has the date twice, apart
+	foreach ($bankRows as $n => $bank) {
+		$lastOfDate[$bank['date']] = $n;
+	}
+	// $mode 'before': ledger-only dates before $date; 'on': $date; 'all': whatever is left.
+	$leftovers = function ($mode, $date, $saldo) use ($ledger, $bankDates, &$used, &$pairs) {
+		foreach ($ledger as $x => $trans) {
+			if (isset($used[$x])) {
+				continue;
+			}
+			if ($mode == 'before' && ($trans['date'] >= $date || isset($bankDates[$trans['date']]))) {
+				continue;
+			}
+			if ($mode == 'on' && $trans['date'] != $date) {
+				continue;
+			}
+			$used[$x] = true;
+			$pairs[] = array('bank' => null, 'ledger' => $trans, 'saldo' => $saldo);
+		}
+	};
+	foreach ($bankRows as $n => $bank) {
+		$date = $bank['date'];
+		if ($n == 0 || $bankRows[$n - 1]['date'] != $date) {
+			$leftovers('before', $date, null);
+		}
+		$partner = null;
+		foreach ($ledger as $x => $trans) {
+			if (!isset($used[$x]) && $trans['date'] == $date && round($trans['amount'] * 100) == round($bank['amount'] * 100)) {
+				$used[$x] = true;
+				$partner = $trans;
+				break;
+			}
+		}
+		$pairs[] = array('bank' => $bank, 'ledger' => $partner, 'saldo' => $partner ? $bank['saldo'] : null);
+		if ($lastOfDate[$date] === $n) {
+			$leftovers('on', $date, $bank['saldo']);
+		}
+	}
+	$leftovers('all', null, null);
+	return $pairs;
 }
 # endfunc # vis_data
 
@@ -1000,10 +925,6 @@ function nummertjek($nummer)
 	}
 	return $retur;
 }
-print "<script language=\"javascript\">";
-#print "document.getElementById(\"$fokus\").focus();";
-print "$fokus.focus();";
-print "</script>";
 ?>
 <!--
 <script language="javascript">
