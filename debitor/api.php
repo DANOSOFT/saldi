@@ -82,6 +82,7 @@
 //                 A credit note's lines get their quantity negated instead of abs() on quantity and price, so its discount line is no longer credited as a charge.
 //                 In sendInvoice() "global $db;" is indented like the other statements, and the order id is cast in both queries.
 // 20261104 CL/MMR SST-746 Review (PR #998): the SST-746 history line no longer names a customer's item number.
+// 20261030 CL/MJ SST-882 easyUblSendFailed() stores the failure and EasyUBL's message in einvoice_events, so the invoice can show it.
 // 20261109 CL/SZ SST-987 createCompany() registers the webhook URL with the account's webhook key (easyubl_webhook_url()), which debitor/easyUBL.php checks.
 //                The debug files for a failed or done company registration or update get the key replaced (easyubl_webhook_redact()), as temp/ is under the web root.
 // 20261110 CL/MJ SST-865 getInvoicesOrder() sends the invoice when EasyUBL refuses the company update, instead of stopping with die().
@@ -116,6 +117,7 @@
     include_once(__DIR__ . "/../includes/stdFunc/easyUblResponse.php");
     include_once(__DIR__ . "/../includes/stdFunc/countryCode.php");
     include_once(__DIR__ . "/../includes/stdFunc/einvoiceCvr.php");
+    include_once(__DIR__ . "/../includes/stdFunc/einvoiceEvents.php");
     include_once(__DIR__ . "/../includes/stdFunc/einvoiceLineSign.php");
     include_once(__DIR__ . "/../includes/stdFunc/easyUblWebhookKey.php");
 
@@ -673,6 +675,11 @@
 
         if ((int) $orderId > 0) {
             db_modify("UPDATE ordrer SET digital_status = 'SendFailed' WHERE id = " . (int) $orderId, __FILE__ . " linje " . __LINE__);
+            // SST-882: keep EasyUBL's reason in the invoice's e-invoice history
+            $failed = db_fetch_array(db_select("SELECT fakturanr, cvrnr FROM ordrer WHERE id = " . (int) $orderId, __FILE__ . " linje " . __LINE__));
+            $failText = trim($outcome['message'] . ' ' . $outcome['detail']);
+            einvoice_log_event((int) $orderId, (string) ($failed['fakturanr'] ?? ''), 'send', 'SendFailed',
+                $failText !== '' ? $failText : "HTTP $outcome[http_code] $outcome[kind]", (string) ($failed['cvrnr'] ?? ''));
         }
 
         $txt = findtekst('5155|Digital afsendelse fejlede', $sprog_id) . "\n\n";

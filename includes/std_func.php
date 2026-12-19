@@ -149,6 +149,8 @@
 // 20261207 CL/LH lagerreguler() books the lagerstatus rows stock_rows_condition() finds, as its batches and the readers do (review #1199, Loe4g).
 //                An item whose only row had warehouse 0 or NULL or variant NULL got a second row, and the readers counted both.
 //                As set_warehouse_stock() in lager/optalling.php, the stock is what those rows hold together, the first gets the new stock and the warehouse and variant set, and the others 0.
+// 20261130 CDX/NTR Load shared database/PHP encoding name helpers.
+require_once(__DIR__ . '/stdFunc/encoding.php');
 include(__DIR__ . '/stdFunc/dkDecimal.php');
 include(__DIR__ . '/stdFunc/nrCast.php');
 include(__DIR__ . '/stdFunc/strStartsWith.php');
